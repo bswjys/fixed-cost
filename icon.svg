@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="고정비용 가계부">
+  <rect width="512" height="512" fill="#3182F6"/>
+  <circle cx="436" cy="76" r="104" fill="#5B9CF8" opacity=".5"/>
+  <circle cx="64" cy="452" r="128" fill="#1B64DA" opacity=".55"/>
+  <circle cx="256" cy="256" r="168" fill="#FFFFFF" opacity=".12"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="34" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M158 186 L204 326 L256 204 L308 326 L354 186"/>
+  </g>
+  <g fill="none" stroke="#FFFFFF" stroke-width="26" stroke-linecap="round">
+    <path d="M140 254 H372"/>
+    <path d="M140 296 H372"/>
+  </g>
+</svg>

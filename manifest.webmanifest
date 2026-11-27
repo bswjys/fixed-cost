@@ -1,0 +1,17 @@
+{
+  "name": "고정비용 가계부",
+  "short_name": "고정비",
+  "description": "이자·보험·통신비·렌탈처럼 매달 나가는 고정비를 자동이체일 순으로. 이번 달 나간 돈과 남은 돈, 만기 D-day까지 한눈에.",
+  "lang": "ko",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F2F4F6",
+  "theme_color": "#F2F4F6",
+  "icons": [
+    { "src": "./icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

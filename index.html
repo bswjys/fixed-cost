@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>고정비용 가계부</title>
+<meta name="description" content="이자·보험·통신비·렌탈까지 매달 나가는 고정비를 한곳에. 자동이체일 순 정렬, 이번 달 이미 나간 돈과 남은 돈, 만기 D-day까지 자동으로 세어 드려요.">
+<meta name="theme-color" content="#F2F4F6">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="고정비">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="./icon-180.png">
+<link rel="stylesheet" href="./styles.css?v=1">
+</head>
+<body>
+<div class="app" id="app">
+
+  <header class="topbar">
+    <div class="brand">
+      <img class="brand-mark" src="./icon.svg" alt="" width="40" height="40">
+      <div class="brand-copy">
+        <p class="brand-sub">매달 나가는 돈</p>
+        <h1 class="brand-title">고정비용 가계부</h1>
+      </div>
+    </div>
+    <button type="button" class="icon-btn" id="moreBtn" aria-label="백업·파트 관리 열기" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+        <circle cx="5" cy="12" r="1.9" fill="currentColor"/>
+        <circle cx="12" cy="12" r="1.9" fill="currentColor"/>
+        <circle cx="19" cy="12" r="1.9" fill="currentColor"/>
+      </svg>
+    </button>
+  </header>
+
+  <div class="layout">
+    <aside class="side">
+      <!-- ── 요약 카드 (접기/펼치기) ───────────────── -->
+      <section class="card summary" id="summaryCard" aria-label="고정비 요약">
+        <button type="button" class="summary-head" id="summaryToggle" aria-expanded="true" aria-controls="summaryBody">
+          <span class="summary-label" id="sumLabel">이번 달 고정비</span>
+          <span class="summary-side">
+            <span class="summary-pill" id="sumCaption">전체 · 0건</span>
+            <span class="summary-brief" id="sumBrief">0원</span>
+            <svg class="summary-arrow" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path d="M6 9.5l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </span>
+        </button>
+
+        <div class="summary-body" id="summaryBody">
+          <p class="sum-total"><strong id="sumTotal">0</strong><span class="sum-won">원</span></p>
+          <div class="sum-lines">
+            <div class="sum-line"><span>1년 환산</span><strong id="sumYear">0원</strong></div>
+            <div class="sum-line"><span id="sumShareLabel">전체 대비</span><strong id="sumShare">100%</strong></div>
+          </div>
+
+          <div class="split">
+            <div class="split-head">
+              <span class="split-title">이번 달 나갈 돈</span>
+              <span class="split-note" id="splitNote"></span>
+            </div>
+            <div class="split-bar" role="img" aria-label="이번 달 이미 나간 돈과 남은 돈 비율">
+              <span class="split-paid" id="splitPaid"></span>
+              <span class="split-left" id="splitLeft"></span>
+            </div>
+            <div class="split-legend">
+              <div class="split-key">
+                <i class="dot paid" aria-hidden="true"></i>
+                <span>이미 나간 돈</span>
+                <strong id="sumPaid">0원</strong>
+              </div>
+              <div class="split-key">
+                <i class="dot left" aria-hidden="true"></i>
+                <span>남은 돈</span>
+                <strong id="sumLeft">0원</strong>
+              </div>
+            </div>
+          </div>
+
+          <div class="ratio">
+            <p class="ratio-title">파트별 비중</p>
+            <div class="ratio-bar" id="ratioBar" role="img" aria-label="파트별 비중 막대"></div>
+            <ul class="ratio-list" id="ratioList"></ul>
+          </div>
+        </div>
+      </section>
+    </aside>
+
+    <main class="main">
+      <!-- ── 파트 탭 ───────────────── -->
+      <nav class="tabs" id="partTabs" role="tablist" aria-label="파트 탭"></nav>
+
+      <div class="listbar">
+        <p class="list-count" id="listCount">전체 0건</p>
+        <label class="sortbox">
+          <select id="sortSelect" aria-label="정렬 방식">
+            <option value="day">결제일 순</option>
+            <option value="amount">금액 높은 순</option>
+            <option value="maturity">만기 임박 순</option>
+            <option value="name">이름 순</option>
+          </select>
+          <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+            <path d="M6 9.5l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </label>
+      </div>
+
+      <ul class="cards" id="itemList" aria-label="고정비 목록"></ul>
+
+      <div class="empty" id="emptyState" hidden>
+        <div class="empty-art" aria-hidden="true">💸</div>
+        <p class="empty-title" id="emptyTitle">아직 적은 고정비가 없어요</p>
+        <p class="empty-desc" id="emptyDesc">이자·보험·통신비·렌탈처럼<br>매달 숨만 쉬어도 나가는 돈을 담아 보세요.<br><span class="empty-cta">＋ 항목 추가를 눌러 첫 고정비를 적어 보세요</span></p>
+      </div>
+    </main>
+  </div>
+</div>
+
+<button type="button" class="fab" id="addBtn"><span aria-hidden="true">＋</span> 항목 추가</button>
+
+<!-- ── 추가·수정 시트 ───────────────────────────── -->
+<div class="overlay" id="addWrap" hidden>
+  <div class="sheet sheet-full" role="dialog" aria-modal="true" aria-labelledby="addTitle">
+    <div class="sheet-head">
+      <button type="button" class="sheet-text" id="addClose">닫기</button>
+      <h2 class="sheet-title" id="addTitle">항목 추가</h2>
+      <button type="button" class="sheet-text strong" id="addSave">저장</button>
+    </div>
+
+    <div class="sheet-body" id="addBody">
+      <section class="field">
+        <label class="field-label" for="fName">항목명</label>
+        <input id="fName" class="input" placeholder="예: 콜레오스 할부, KT 인터넷" autocomplete="off" enterkeyhint="next">
+        <div class="chip-row quick" id="quickNames" aria-label="자주 쓰는 항목"></div>
+      </section>
+
+      <section class="field">
+        <p class="field-label">파트</p>
+        <div class="chip-row" id="partChips" role="tablist" aria-label="파트 선택"></div>
+        <div class="inline-add" id="partInline" hidden>
+          <input id="fNewPart" class="input" placeholder="새 파트 이름 (예: 자동차)" maxlength="12" autocomplete="off">
+          <button type="button" class="btn mini primary" id="fNewPartAdd">추가</button>
+        </div>
+        <button type="button" class="link-add" id="partAddBtn">＋ 새 파트</button>
+      </section>
+
+      <section class="field">
+        <label class="field-label" for="fAmount">월 금액</label>
+        <div class="input-money">
+          <input type="text" inputmode="numeric" id="fAmount" placeholder="0" autocomplete="off">
+          <span>원</span>
+        </div>
+      </section>
+
+      <section class="field">
+        <p class="field-label">자동이체일 <span class="field-aside">선택</span></p>
+        <div class="day-row">
+          <div class="day-input">
+            <input type="number" inputmode="numeric" min="1" max="31" id="fDay" placeholder="예: 25" aria-label="자동이체일 (1~31일)">
+            <span>일</span>
+          </div>
+          <button type="button" class="chip-toggle" id="dayLast">말일</button>
+          <button type="button" class="chip-toggle" id="dayClear">날짜 모름</button>
+        </div>
+        <p class="field-hint">적어 두면 결제일 순으로 정렬되고, 이번 달 <b>이미 나간 돈</b>과 <b>남은 돈</b>을 나눠 보여줘요.</p>
+      </section>
+
+      <section class="field">
+        <label class="field-label" for="fPay">결제 수단·계좌 <span class="field-aside">선택</span></label>
+        <input id="fPay" class="input" placeholder="예: 국민카드, 신한은행 자동이체" autocomplete="off">
+      </section>
+
+      <section class="field">
+        <label class="field-label" for="fMaturity">만기일 <span class="field-aside">할부·렌탈·약정, 선택</span></label>
+        <input type="date" id="fMaturity" class="input">
+        <div class="chip-row" id="maturityChips" aria-label="만기 빠른 선택"></div>
+        <p class="calc" id="maturityCalc"></p>
+      </section>
+
+      <section class="field">
+        <label class="field-label" for="fMemo">메모 <span class="field-aside">선택</span></label>
+        <textarea id="fMemo" class="input" rows="3" placeholder="예: 48개월 중 29회차, 12월부터 금리 인상"></textarea>
+      </section>
+
+      <p class="sheet-foot-note">이 기기에만 저장돼요. 폰을 바꾸기 전엔 꼭 백업해 주세요.</p>
+    </div>
+  </div>
+</div>
+
+<!-- ── 상세 시트 ───────────────────────────── -->
+<div class="overlay" id="detailWrap" hidden>
+  <div class="sheet sheet-detail" role="dialog" aria-modal="true" aria-labelledby="detailName">
+    <div class="sheet-grab" aria-hidden="true"></div>
+    <div class="sheet-head">
+      <button type="button" class="sheet-text" id="detailClose">닫기</button>
+      <h2 class="sheet-title" id="detailName">고정비</h2>
+      <span class="sheet-text ghosted" aria-hidden="true">&nbsp;</span>
+    </div>
+    <div class="sheet-body" id="detailBody"></div>
+    <div class="detail-actions">
+      <button type="button" class="btn primary" id="detailEdit">수정</button>
+      <button type="button" class="btn danger-ghost" id="detailDelete">삭제</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── 더보기 시트 ───────────────────────────── -->
+<div class="overlay" id="moreWrap" hidden>
+  <div class="sheet sheet-small" role="dialog" aria-modal="true" aria-labelledby="moreTitle">
+    <div class="sheet-grab" aria-hidden="true"></div>
+    <div class="sheet-head">
+      <button type="button" class="sheet-text" id="moreClose">닫기</button>
+      <h2 class="sheet-title" id="moreTitle">더보기</h2>
+      <span class="sheet-text ghosted" aria-hidden="true">&nbsp;</span>
+    </div>
+    <div class="sheet-body">
+      <p class="more-desc">고정비 목록과 파트를 한 파일(JSON)로 내려받아 두면, 폰을 바꾸거나 지웠을 때 그대로 되살릴 수 있어요.</p>
+      <div class="more-info" id="moreInfo"></div>
+
+      <button type="button" class="more-btn" id="backupBtn">
+        <span class="more-icon" aria-hidden="true">⬇️</span>
+        <span class="more-copy"><strong>백업 파일 내려받기</strong><small>지금 목록을 JSON 파일로 저장해요</small></span>
+      </button>
+      <button type="button" class="more-btn" id="restoreBtn">
+        <span class="more-icon" aria-hidden="true">⬆️</span>
+        <span class="more-copy"><strong>백업 파일로 복원하기</strong><small>지금 목록은 백업 내용으로 바뀌어요</small></span>
+      </button>
+      <input type="file" id="restoreInput" accept=".json,application/json" hidden>
+
+      <button type="button" class="more-btn" id="partManageBtn">
+        <span class="more-icon" aria-hidden="true">🗂️</span>
+        <span class="more-copy"><strong>파트 관리</strong><small>파트 추가·이름 변경·삭제</small></span>
+      </button>
+
+      <div class="more-sep" aria-hidden="true"></div>
+      <button type="button" class="more-btn danger" id="clearAllBtn">
+        <span class="more-icon" aria-hidden="true">🧹</span>
+        <span class="more-copy"><strong>전체 비우기</strong><small>적어 둔 고정비를 한 번에 지워요</small></span>
+      </button>
+      <p class="sheet-foot-note">서버로 보내지 않아요. 이 기기의 저장 공간에만 남습니다.</p>
+    </div>
+  </div>
+</div>
+
+<!-- ── 파트 관리 시트 ───────────────────────────── -->
+<div class="overlay" id="partWrap" hidden>
+  <div class="sheet sheet-small" role="dialog" aria-modal="true" aria-labelledby="partTitle">
+    <div class="sheet-grab" aria-hidden="true"></div>
+    <div class="sheet-head">
+      <button type="button" class="sheet-text" id="partClose">닫기</button>
+      <h2 class="sheet-title" id="partTitle">파트 관리</h2>
+      <span class="sheet-text ghosted" aria-hidden="true">&nbsp;</span>
+    </div>
+    <div class="sheet-body">
+      <p class="more-desc">이름을 눌러 바로 고칠 수 있어요. 항목이 들어 있는 파트는 지울 수 없어요.</p>
+      <ul class="part-rows" id="partRows"></ul>
+      <div class="inline-add wide">
+        <input id="newPartName" class="input" placeholder="새 파트 이름 (예: 자동차)" maxlength="12" autocomplete="off">
+        <button type="button" class="btn mini primary" id="newPartAdd">추가</button>
+      </div>
+      <p class="sheet-foot-note">탭 순서는 여기 나온 순서 그대로예요.</p>
+    </div>
+  </div>
+</div>
+
+<!-- ── 확인 창 ───────────────────────────── -->
+<div class="overlay" id="confirmWrap" hidden>
+  <div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle">
+    <h3 id="confirmTitle">확인</h3>
+    <p id="confirmDesc"></p>
+    <div class="modal-actions">
+      <button type="button" class="btn ghost" id="confirmCancel">취소</button>
+      <button type="button" class="btn primary" id="confirmOk">확인</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<script src="./app.js?v=1"></script>
+</body>
+</html>

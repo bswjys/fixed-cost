@@ -1,0 +1,4 @@
+.dev/
+smoke.py
+smoke_*.png
+.DS_Store
