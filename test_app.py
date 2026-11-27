@@ -284,8 +284,11 @@ async def run():
         check("브랜드 제목", (await page0.inner_text(".brand-title")) == "고정비용 가계부")
         check("빈 상태 보임", await page0.is_visible("#emptyState"))
         check("빈 상태 문구", "아직 적은 고정비가 없어요" in (await page0.inner_text("#emptyTitle")))
-        check("빈 상태 안내", "항목 추가" in (await page0.inner_text("#emptyDesc")))
-        check("빈 상태에 버튼 없음", await page0.locator("#emptyState .btn").count() == 0)
+        check("빈 상태 안내", "매달 숨만 쉬어도" in (await page0.inner_text("#emptyDesc")))
+        check("빈 상태 버튼 글자", "항목 추가" in (await page0.inner_text("#emptyAdd")))
+        check("빈 상태 버튼은 하나(항목 추가)", await page0.locator("#emptyState .btn").count() == 1)
+        check("빈 상태 항목 추가 버튼", await page0.is_visible("#emptyAdd"))
+        check("빈 상태에선 떠 있는 버튼 숨김", await page0.is_hidden("#addBtn"))
         check("첫 화면 목록 0개", await page0.locator(".item").count() == 0)
         check("첫 화면 저장 안 함", await page0.evaluate(
             "() => localStorage.getItem('fixedcost.v1')") is None)
@@ -297,7 +300,7 @@ async def run():
         check("파트 탭 7개(전체+6)", await page0.locator("#partTabs .ptab").count() == 7,
               str(await page0.locator("#partTabs .ptab").count()))
         check("파트별 비중 빈 안내", "아직 담긴 고정비가 없어요" in (await page0.inner_text("#ratioList")))
-        check("추가 버튼 보임", await page0.is_visible("#addBtn"))
+        check("추가 버튼 보임", await page0.is_visible("#emptyAdd"))
         check("요약 기본 펼침", await page0.is_visible("#summaryBody"))
 
         manifest = await page0.evaluate("fetch('./manifest.webmanifest').then(r => r.json())")
@@ -334,6 +337,8 @@ async def run():
         check("예시 채우기 코드 없음", "seedExample" not in app_src and "exampleBtn" not in app_src)
         check("앱 버전 v1", "const VERSION = 1;" in app_src)
 
+        check("빈 상태 요약은 간단히", await page0.is_hidden("#summaryBody .split")
+              and await page0.is_hidden("#summaryBody .ratio"))
         await page0.screenshot(path=os.path.join(SHOTS, "06_empty_390.png"))
         check("06_empty_390.png", os.path.getsize(os.path.join(SHOTS, "06_empty_390.png")) > 15000)
 
@@ -344,6 +349,13 @@ async def run():
         await page0.click("#summaryToggle")
         await page0.wait_for_timeout(200)
         check("다시 펼침", await page0.is_visible("#summaryBody"))
+        await page0.click("#emptyAdd")
+        await page0.wait_for_selector("#addWrap:not([hidden])")
+        await page0.wait_for_timeout(200)
+        check("빈 상태 버튼으로 추가 열림", await page0.is_visible("#addWrap"))
+        await page0.click("#addClose")
+        await page0.wait_for_timeout(250)
+        check("추가 닫으면 빈 상태 유지", await page0.is_visible("#emptyState"))
         await ctx0.close()
 
         # ─────────────────────────────────────────────

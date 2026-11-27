@@ -306,6 +306,7 @@ function renderSummary() {
   const share = all.total > 0 ? (scope.total / all.total) * 100 : 0;
 
   els.summaryCard.classList.toggle('is-collapsed', state.ui.collapsed);
+  els.summaryCard.classList.toggle('is-empty', state.items.length === 0);
   els.summaryToggle.setAttribute('aria-expanded', state.ui.collapsed ? 'false' : 'true');
 
   els.sumLabel.textContent = part ? part.name : '이번 달 고정비';
@@ -423,9 +424,11 @@ function renderList() {
     const emptyAndNoItems = state.items.length === 0;
     els.emptyTitle.textContent = emptyAndNoItems ? '아직 적은 고정비가 없어요' : '이 파트에는 아직 고정비가 없어요';
     els.emptyDesc.innerHTML = emptyAndNoItems
-      ? '이자·보험·통신비·렌탈처럼<br>매달 숨만 쉬어도 나가는 돈을 담아 보세요.<br><span class="empty-cta">아래 ＋ 항목 추가를 눌러 시작</span>'
-      : '다른 파트를 눌러 보거나<br>＋ 항목 추가로 이 파트에 고정비를 적어 보세요.';
+      ? '이자·보험·통신비·렌탈처럼<br>매달 숨만 쉬어도 나가는 돈을 담아 보세요.'
+      : '다른 파트를 눌러 보거나<br>아래 버튼으로 이 파트에 고정비를 적어 보세요.';
   }
+
+  els.addBtn.hidden = scoped.length === 0;
 
   els.sortSelect.value = state.ui.sort;
 }
@@ -842,6 +845,7 @@ function bind() {
   });
 
   els.addBtn.addEventListener('click', () => openAdd(null));
+  els.emptyAdd.addEventListener('click', () => openAdd(null));
   els.addClose.addEventListener('click', () => closeOverlay(els.addWrap));
   els.addSave.addEventListener('click', saveForm);
 
@@ -1085,6 +1089,7 @@ function init() {
   els.emptyState = $('#emptyState');
   els.emptyTitle = $('#emptyTitle');
   els.emptyDesc = $('#emptyDesc');
+  els.emptyAdd = $('#emptyAdd');
   els.addBtn = $('#addBtn');
   els.moreBtn = $('#moreBtn');
   els.toast = $('#toast');
