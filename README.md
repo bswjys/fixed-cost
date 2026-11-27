@@ -67,7 +67,7 @@ sw.js                   오프라인 캐시 (fixed-cost-v1)
 manifest.webmanifest    PWA 설정
 icon.svg / icon-180/192/512.png   꽉 찬 사각형 아이콘
 make_icons.py           아이콘 생성
-test_app.py             자동 검증 (257개)
+test_app.py             자동 검증 (263개)
 ```
 
 ## 검증
