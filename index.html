@@ -12,7 +12,7 @@
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="./icon-180.png">
-<link rel="stylesheet" href="./styles.css?v=2">
+<link rel="stylesheet" href="./styles.css?v=3">
 </head>
 <body>
 <div class="app" id="app">
@@ -145,6 +145,12 @@
           <button type="button" class="btn mini primary" id="fNewPartAdd">추가</button>
         </div>
         <button type="button" class="link-add" id="partAddBtn">＋ 새 파트</button>
+      </section>
+
+      <section class="field">
+        <label class="field-label" for="fGroup">묶음 이름 <span class="field-aside">선택</span></label>
+        <input id="fGroup" class="input" placeholder="예: 가전구독, 보험" maxlength="20" autocomplete="off">
+        <p class="field-hint">같은 이름을 적으면 목록에서 <b>한 카드로 접혀</b> 보여요. 비워 두면 메모 앞부분(예: <b>가전구독 · 카드사</b> → 가전구독)이 같은 항목끼리 자동으로 묶여요.</p>
       </section>
 
       <section class="field">
@@ -325,6 +331,6 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
-<script src="./app.js?v=2"></script>
+<script src="./app.js?v=3"></script>
 </body>
 </html>

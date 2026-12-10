@@ -406,6 +406,87 @@ b { font-weight: 700; }
 .mini.danger { color: var(--danger); }
 .item-edit, .item-del { min-width: 34px; height: 28px; display: grid; place-items: center; }
 
+/* ── 묶음 카드 (접기·펠치기) ─────────────────
+ */
+.item-group {
+  background: #fff;
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-soft);
+  padding: 13px 14px 11px;
+  animation: pop .22s ease;
+}
+.item-group.is-open { padding-bottom: 12px; }
+
+.group-head {
+  display: block;
+  width: 100%;
+  text-align: left;
+  color: inherit;
+  border-radius: 10px;
+}
+.group-head:active { opacity: .7; }
+.group-head:focus-visible { outline: 2px solid var(--blue); outline-offset: 4px; }
+
+.group-top { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.group-name {
+  font-size: 16px; font-weight: 800; letter-spacing: -0.5px;
+  min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.group-count {
+  flex: none;
+  font-size: 11px; font-weight: 800; color: var(--blue-dark);
+  background: var(--blue-soft);
+  padding: 3px 7px; border-radius: 7px;
+  font-variant-numeric: tabular-nums;
+}
+.group-toggle {
+  flex: none;
+  margin-left: auto;
+  font-size: 12px; font-weight: 700; color: var(--ink-3);
+  padding: 4px 8px; border-radius: 8px; background: var(--soft);
+  white-space: nowrap;
+}
+.group-meta {
+  display: block;
+  margin-top: 4px;
+  font-size: 11.5px; font-weight: 600; color: var(--ink-3);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.group-meta i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 5px; vertical-align: 1px; }
+.group-sum {
+  display: block;
+  margin-top: 5px;
+  font-size: 22px; font-weight: 800; letter-spacing: -0.8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.group-body {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 8px;
+}
+.group-body.is-fresh { animation: groupIn .24s ease; }
+.group-body .item {
+  background: var(--soft);
+  box-shadow: none;
+  padding: 11px 12px 9px;
+  animation: none;
+}
+.group-body .item-head { grid-template-columns: 40px minmax(0, 1fr) auto; gap: 9px; }
+.group-body .day-badge { width: 40px; height: 40px; border-radius: 12px; }
+.group-body .day-badge b { font-size: 14px; }
+.group-body .day-badge small { font-size: 9px; }
+.group-body .item-name { font-size: 14.5px; }
+.group-body .item-amt { font-size: 14.5px; }
+
+@keyframes groupIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+
 /* ── 빈 상태 ───────────────────────── */
 .empty {
   margin-top: 16px;

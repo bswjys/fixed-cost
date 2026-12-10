@@ -19,8 +19,13 @@ const CUSTOM_COLORS = ['#E85D9E', '#4B7BEC', '#6BCB77', '#FFB020', '#00A6A6', '#
 
 const QUICK_NAMES = ['콜레오스 할부', 'KT 인터넷', '실손보험', '주택담보대출 이자', '정수기 렌탈', '넷플릭스', '휴대폰 요금', '자동차 보험'];
 
+const GROUP_MAX = 20;
+const GROUP_SEP = ' · ';
+/* 카드·은행 이름은 ‘어디서 빠져나가는지’라서 묶음 이름으로 쓰지 않는다 */
+const PAY_LIKE = /(카드|은행|뱅크|체크|페이|캐피탈|증권)$/;
+
 const els = {};
-let state = { parts: [], items: [], ui: { tab: 'all', sort: 'day', collapsed: false } };
+let state = { parts: [], items: [], ui: { tab: 'all', sort: 'day', collapsed: false, expandedGroups: {} } };
 let editingId = null;
 let dayMode = 'none';
 let confirmAction = null;
@@ -143,6 +148,59 @@ function maturityBadge(item, ref) {
   return { text: '만기 ' + info.months + '개월 남음', cls: '' };
 }
 
+/* ── 묶음(그룹) ─────────────────────────
+ *  항목마다 group 문자열을 따로 적을 수 있고, 비워 두면 메모 앞부분
+ *  (예: ‘가전구독 · 카드사’ → ‘가전구독’)이 같은 항목끼리 자동으로 묶인다.
+ *  카드·은행 이름처럼 결제 수단을 적은 앞부분은 묶음 이름으로 쓰지 않는다.
+ */
+function groupClean(value) {
+  return String(value === null || value === undefined ? '' : value)
+    .replace(/\s+/g, ' ').trim().slice(0, GROUP_MAX);
+}
+
+function isPayLikeName(name) {
+  const s = String(name || '').trim();
+  if (!s) return false;
+  if (PAY_LIKE.test(s)) return true;
+  return s.indexOf('카드') >= 0;
+}
+
+function autoGroupName(item) {
+  const memo = String((item && item.memo) || '');
+  const cut = memo.indexOf(GROUP_SEP);
+  if (cut <= 0) return '';
+  const head = memo.slice(0, cut).trim();
+  if (!head || isPayLikeName(head)) return '';
+  return groupClean(head);
+}
+
+function groupNameOf(item) {
+  if (!item) return '';
+  const own = groupClean(item.group);
+  return own || autoGroupName(item);
+}
+
+function isGroupExpanded(key) {
+  const map = state.ui.expandedGroups;
+  return !!(map && typeof map === 'object' && map[key]);
+}
+
+function setGroupExpanded(key, on) {
+  if (!state.ui.expandedGroups || typeof state.ui.expandedGroups !== 'object') state.ui.expandedGroups = {};
+  if (on) state.ui.expandedGroups[key] = true;
+  else delete state.ui.expandedGroups[key];
+}
+
+function readExpandedGroups(raw) {
+  const out = {};
+  if (Array.isArray(raw)) {
+    raw.forEach((k) => { const key = groupClean(k); if (key) out[key] = true; });
+  } else if (raw && typeof raw === 'object') {
+    Object.keys(raw).forEach((k) => { const key = groupClean(k); if (key && raw[k]) out[key] = true; });
+  }
+  return out;
+}
+
 /* ── 저장 ───────────────────────── */
 function normalizePart(p) {
   if (!p || typeof p !== 'object') return null;
@@ -172,6 +230,7 @@ function normalizeItem(raw) {
     pay: String(raw.pay || '').trim().slice(0, 40),
     maturity,
     memo: String(raw.memo || '').trim().slice(0, 300),
+    group: groupClean(raw.group),
     createdAt: Number(raw.createdAt) > 946684800000 ? Number(raw.createdAt) : Date.now(),
     updatedAt: Number(raw.updatedAt) > 946684800000 ? Number(raw.updatedAt) : Date.now()
   };
@@ -340,7 +399,7 @@ function load() {
   state = {
     parts: DEFAULT_PARTS.map((p) => ({ ...p })),
     items: [],
-    ui: { tab: 'all', sort: 'day', collapsed: false }
+    ui: { tab: 'all', sort: 'day', collapsed: false, expandedGroups: {} }
   };
   let data = null;
   try {
@@ -373,6 +432,7 @@ function load() {
     state.ui.tab = typeof data.ui.tab === 'string' ? data.ui.tab : 'all';
     state.ui.sort = ['day', 'amount', 'maturity', 'name'].indexOf(data.ui.sort) >= 0 ? data.ui.sort : 'day';
     state.ui.collapsed = !!data.ui.collapsed;
+    state.ui.expandedGroups = readExpandedGroups(data.ui.expandedGroups);
   }
   if (state.ui.tab !== 'all' && !partById(state.ui.tab)) state.ui.tab = 'all';
 }
@@ -444,6 +504,95 @@ function sortItems(items) {
     case 'day':
     default:
       arr.sort((a, b) => dayKey(a) - dayKey(b) || b.amount - a.amount || a.name.localeCompare(b.name, 'ko'));
+  }
+  return arr;
+}
+
+/* ── 묶음 행 만들기 · 정렬 ───────────────────────── */
+function groupRow(row, ref) {
+  const base = ref || startOfToday();
+  const items = sortItems(row.items);
+  const total = items.reduce((s, it) => s + it.amount, 0);
+  const partIds = [];
+  items.forEach((it) => { const id = partOf(it).id; if (partIds.indexOf(id) < 0) partIds.push(id); });
+
+  const dayKeys = items.map((it) => (it.day === null || it.day === undefined ? 'x' : String(it.day)));
+  const sameDay = dayKeys.every((k) => k === dayKeys[0]);
+  let dayLabel = '';
+  if (sameDay) {
+    if (dayKeys[0] === 'x') dayLabel = '날짜 미정';
+    else dayLabel = dayKeys[0] === String(DAY_LAST) ? '말일' : dayKeys[0] + '일';
+  } else {
+    dayLabel = '여러 날';
+  }
+
+  const dayNumbers = items.map((it) => payDayOf(it, base)).filter((d) => d !== null);
+  const mats = items.map((it) => parseYmd(it.maturity)).filter(Boolean).sort((a, b) => a - b);
+
+  return {
+    type: 'group',
+    key: row.name,
+    name: row.name,
+    items,
+    total,
+    partIds,
+    dayLabel,
+    daySort: dayNumbers.length ? Math.min.apply(null, dayNumbers) : 999,
+    maturity: mats.length ? mats[0] : null
+  };
+}
+
+function buildRows(items, ref) {
+  const rows = [];
+  const byName = new Map();
+  items.forEach((it) => {
+    const name = groupNameOf(it);
+    if (!name) { rows.push({ type: 'item', item: it }); return; }
+    let row = byName.get(name);
+    if (!row) {
+      row = { type: 'group', name, items: [] };
+      byName.set(name, row);
+      rows.push(row);
+    }
+    row.items.push(it);
+  });
+  return rows.map((row) => {
+    if (row.type !== 'group') return row;
+    if (row.items.length < 2) return { type: 'item', item: row.items[0] };
+    return groupRow(row, ref);
+  });
+}
+
+function sortRows(rows) {
+  const ref = startOfToday();
+  const arr = rows.slice();
+  const dayOf = (r) => (r.type === 'group'
+    ? r.daySort
+    : (payDayOf(r.item, ref) === null ? 999 : payDayOf(r.item, ref)));
+  const amountOf = (r) => (r.type === 'group' ? r.total : r.item.amount);
+  const nameOf = (r) => (r.type === 'group' ? r.name : r.item.name);
+  const matOf = (r) => (r.type === 'group' ? r.maturity : parseYmd(r.item.maturity));
+  switch (state.ui.sort) {
+    case 'amount':
+      arr.sort((a, b) => amountOf(b) - amountOf(a) || nameOf(a).localeCompare(nameOf(b), 'ko'));
+      break;
+    case 'maturity':
+      arr.sort((a, b) => {
+        const am = matOf(a);
+        const bm = matOf(b);
+        if (am && bm) return am - bm || amountOf(b) - amountOf(a);
+        if (am) return -1;
+        if (bm) return 1;
+        return amountOf(b) - amountOf(a);
+      });
+      break;
+    case 'name':
+      arr.sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'ko'));
+      break;
+    case 'day':
+    default:
+      arr.sort((a, b) => dayOf(a) - dayOf(b) || amountOf(b) - amountOf(a)
+        || nameOf(a).localeCompare(nameOf(b), 'ko'));
   }
   return arr;
 }
@@ -561,12 +710,65 @@ function itemCardHtml(item) {
     + '</li>';
 }
 
+function groupCardHtml(row, idx) {
+  const open = isGroupExpanded(row.key);
+  const bodyId = 'gbody' + idx;
+  let partDot = '#8B95A1';
+  let partName = '여러 파트';
+  if (row.partIds.length === 1) {
+    const part = partById(row.partIds[0]);
+    if (part) { partDot = part.color; partName = part.name; }
+  }
+  return '<li class="item-group' + (open ? ' is-open' : '') + '" data-group="' + esc(row.key) + '">'
+    + '<button type="button" class="group-head" data-gtoggle="' + esc(row.key) + '"'
+    + ' aria-expanded="' + (open ? 'true' : 'false') + '" aria-controls="' + bodyId + '"'
+    + ' aria-label="' + esc(row.name) + ' 묶음 ' + row.items.length + '건 ' + (open ? '접기' : '펼치기') + '">'
+    + '<span class="group-top">'
+    + '<span class="group-name">' + esc(row.name) + '</span>'
+    + '<span class="group-count">' + row.items.length + '건</span>'
+    + '<span class="group-toggle">' + (open ? '접기 ▴' : '펼치기 ▾') + '</span>'
+    + '</span>'
+    + '<span class="group-meta"><i style="background:' + partDot + '"></i>' + esc(partName)
+    + ' · ' + esc(row.dayLabel) + '</span>'
+    + '<span class="group-sum">' + won(row.total) + '</span>'
+    + '</button>'
+    + '<ul class="group-body" id="' + bodyId + '"' + (open ? '' : ' hidden')
+    + ' aria-label="' + esc(row.name) + ' 묶음 항목">'
+    + row.items.map(itemCardHtml).join('')
+    + '</ul>'
+    + '</li>';
+}
+
+function toggleGroupRow(btn) {
+  const wrap = btn.closest('.item-group');
+  if (!wrap) return;
+  const key = btn.getAttribute('data-gtoggle') || '';
+  const body = $('.group-body', wrap);
+  const open = !wrap.classList.contains('is-open');
+  wrap.classList.toggle('is-open', open);
+  if (body) {
+    body.hidden = !open;
+    body.classList.remove('is-fresh');
+    if (open) {
+      void body.offsetWidth;
+      body.classList.add('is-fresh');
+    }
+  }
+  btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  const label = $('.group-toggle', btn);
+  if (label) label.textContent = open ? '접기 ▴' : '펼치기 ▾';
+  setGroupExpanded(key, open);
+  save();
+}
+
 function renderList() {
   const scoped = tabItems();
-  const list = sortItems(scoped);
+  const rows = sortRows(buildRows(scoped));
   const part = state.ui.tab === 'all' ? null : partById(state.ui.tab);
 
-  els.itemList.innerHTML = list.map(itemCardHtml).join('');
+  els.itemList.innerHTML = rows.map((row, i) => (
+    row.type === 'group' ? groupCardHtml(row, i) : itemCardHtml(row.item)
+  )).join('');
   els.listCount.textContent = (part ? part.name : '전체') + ' ' + scoped.length + '건';
   els.emptyState.hidden = scoped.length > 0;
   els.itemList.hidden = scoped.length === 0;
@@ -652,6 +854,7 @@ function resetForm() {
   els.fPay.value = '';
   els.fMaturity.value = '';
   els.fMemo.value = '';
+  els.fGroup.value = '';
   els.fNewPart.value = '';
   els.partInline.hidden = true;
   els.addTitle.textContent = '항목 추가';
@@ -667,6 +870,7 @@ function fillForm(item) {
   els.fPay.value = item.pay;
   els.fMaturity.value = item.maturity || '';
   els.fMemo.value = item.memo;
+  els.fGroup.value = groupClean(item.group);
   if (item.day === DAY_LAST) {
     dayMode = 'last';
     els.fDay.value = '';
@@ -784,18 +988,19 @@ function saveForm() {
   const pay = els.fPay.value.trim();
   const maturity = parseYmd(els.fMaturity.value) ? els.fMaturity.value : '';
   const memo = els.fMemo.value.trim();
+  const group = groupClean(els.fGroup.value);
 
   const now = Date.now();
   if (editingId) {
     const item = state.items.find((it) => it.id === editingId);
     if (!item) { toast('항목을 찾지 못했어요'); return; }
-    Object.assign(item, { name, partId, amount, day, pay, maturity, memo, updatedAt: now });
+    Object.assign(item, { name, partId, amount, day, pay, maturity, memo, group, updatedAt: now });
     save();
     toast('수정했어요');
   } else {
     state.items.push({
       id: 'it' + now.toString(36) + Math.random().toString(36).slice(2, 6),
-      name, partId, amount, day, pay, maturity, memo,
+      name, partId, amount, day, pay, maturity, memo, group,
       createdAt: now, updatedAt: now
     });
     save();
@@ -844,6 +1049,10 @@ function openDetail(id) {
     + '<div class="detail-badges">' + detailBadges(item) + '</div>'
     + '</div>'
     + '<div class="detail-rows">'
+    + (groupNameOf(item)
+      ? '<div class="detail-row"><span class="k">묶음</span><span class="v">' + esc(groupNameOf(item))
+        + '<sub>' + (groupClean(item.group) ? '직접 묶음' : '메모 앞부분으로 묶임') + '</sub></span></div>'
+      : '')
     + '<div class="detail-row"><span class="k">자동이체일</span><span class="v">' + esc(dayText) + '<sub>' + esc(stText) + '</sub></span></div>'
     + '<div class="detail-row"><span class="k">결제 수단</span><span class="v">' + (item.pay ? esc(item.pay) : '—') + '</span></div>'
     + '<div class="detail-row"><span class="k">만기일</span><span class="v">' + maturityText + '</span></div>'
@@ -1016,6 +1225,8 @@ function bind() {
   });
 
   els.itemList.addEventListener('click', (e) => {
+    const gt = e.target.closest('[data-gtoggle]');
+    if (gt) { toggleGroupRow(gt); return; }
     const edit = e.target.closest('[data-edit]');
     if (edit) { openAdd(edit.getAttribute('data-edit')); return; }
     const del = e.target.closest('[data-del]');
@@ -1311,6 +1522,7 @@ function init() {
   els.fPay = $('#fPay');
   els.fMaturity = $('#fMaturity');
   els.fMemo = $('#fMemo');
+  els.fGroup = $('#fGroup');
   els.dayLast = $('#dayLast');
   els.dayClear = $('#dayClear');
   els.quickNames = $('#quickNames');

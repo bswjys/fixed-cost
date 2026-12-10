@@ -16,6 +16,7 @@
   · 커스텀 파트 추가(폼 안)·이름 변경·삭제(항목 있으면 막힘)
   · JSON 백업 내려받기 / 복원(합치기·덮어쓰기) / 잘못된 파일 거절 / 전체 비우기
   · 추가 코드(#add=) 일괄 담기 · 확인 창 · 중복 건너뛰기 · 코드 붙여넣기 · 깨진 코드 방어
+  · 묶음(그룹) 자동 인식(메모 앞부분) · 직접 묶음 지정 · 묶음 합계 · 기본 접힘 · 탭 펼침/접힘 · 펼친 뒤 수정·삭제
   · 시트 열림 동안 배경 스크롤 잠금·닫으면 위치 복원·바깥/Esc 닫기
   · 390/1280 가로 넘침 0 · 모든 input/textarea/select 16px 이상
   · 외부 전송 0 · 콘솔 오류 0 · 오프라인 실행
@@ -26,6 +27,7 @@ import base64
 import calendar
 import json
 import os
+import re
 import socket
 import threading
 from datetime import date, datetime, timedelta
@@ -161,6 +163,139 @@ def build_seed():
 
 SEED = build_seed()
 
+# ── 묶음(그룹) 시료 — 개인 정보 없는 테스트 값 ─────────
+#  메모 앞부분 ‘테스트 가전구독’이 같은 7건 → 자동으로 한 묶음.
+#  ‘테스트카드’처럼 카드 이름이 메모 앞부분인 항목은 2건이 같은 메모여도 묶지 않는다.
+GROUP_NAME = "테스트 가전구독"
+GROUP_AMOUNTS = [21000, 23000, 19000, 17000, 15000, 13000, 11000]
+GROUP_TOTAL = sum(GROUP_AMOUNTS)
+
+
+def build_group_seed():
+    items = [dict(it) for it in SEED]
+    for i, amount in enumerate(GROUP_AMOUNTS):
+        items.append({"id": f"grp-{i + 1}", "name": f"테스트 구독 기기 {chr(65 + i)}", "partId": "rent",
+                      "amount": amount, "day": 10, "pay": "", "maturity": add_months(TODAY, 18).isoformat(),
+                      "memo": "테스트 가전구독 · 테스트카드", "createdAt": 9, "updatedAt": 9})
+    items.append({"id": "grp-comm", "name": "테스트 통신 요금", "partId": "comm", "amount": 42120,
+                  "day": 13, "pay": "", "maturity": "", "memo": "테스트카드 · 할인 후 합계",
+                  "createdAt": 9, "updatedAt": 9})
+    items.append({"id": "grp-phone", "name": "테스트 알뜰폰", "partId": "comm", "amount": 27500,
+                  "day": 13, "pay": "", "maturity": "", "memo": "테스트카드 · 매월 24일 승인",
+                  "createdAt": 9, "updatedAt": 9})
+    items.append({"id": "grp-ins", "name": "테스트 실비", "partId": "insurance", "amount": 9900,
+                  "day": 13, "pay": "", "maturity": "", "memo": "테스트카드 · 매월 24일 승인",
+                  "createdAt": 9, "updatedAt": 9})
+    items.append({"id": "grp-alone", "name": "테스트 단독 항목", "partId": "etc", "amount": 5500,
+                  "day": None, "pay": "", "maturity": "", "memo": "테스트 스트리밍 · 테스트카드",
+                  "createdAt": 9, "updatedAt": 9})
+    items.append({"id": "grp-free", "name": "테스트 자유 항목", "partId": "living", "amount": 15000,
+                  "day": 20, "pay": "", "maturity": "", "memo": "",
+                  "createdAt": 9, "updatedAt": 9})
+    return items
+
+
+GROUP_SEED = build_group_seed()
+GROUP_SINGLES = len(GROUP_SEED) - len(GROUP_AMOUNTS)
+GROUP_SEED_TOTAL = sum(it["amount"] for it in GROUP_SEED)
+PAY_LIKE_RE = re.compile(r"(카드|은행|뱅크|체크|페이|캐피탈|증권)$")
+
+
+def is_pay_like(name):
+    return bool(PAY_LIKE_RE.search(name)) or "카드" in name
+
+
+def group_name_of(item):
+    own = (item.get("group") or "").strip()[:20]
+    if own:
+        return own
+    memo = item.get("memo") or ""
+    cut = memo.find(" · ")
+    if cut <= 0:
+        return ""
+    head = memo[:cut].strip()
+    if not head or is_pay_like(head):
+        return ""
+    return head[:20]
+
+
+def expected_rows(items, mode="day"):
+    """app.js 의 buildRows + sortRows 를 그대로 옮긴 기대 순서"""
+    seen, rows = {}, []
+    for it in items:
+        name = group_name_of(it)
+        if not name:
+            rows.append({"type": "item", "item": it})
+            continue
+        if name not in seen:
+            seen[name] = {"name": name, "items": []}
+            rows.append({"type": "group", "obj": seen[name]})
+        seen[name]["items"].append(it)
+    filled = []
+    for row in rows:
+        if row["type"] == "group":
+            if len(row["obj"]["items"]) >= 2:
+                filled.append({"type": "group", "name": row["obj"]["name"], "items": row["obj"]["items"]})
+            else:
+                filled.append({"type": "item", "item": row["obj"]["items"][0]})
+        else:
+            filled.append(row)
+
+    def its(row):
+        return row["items"] if row["type"] == "group" else [row["item"]]
+
+    def day(row):
+        ds = [pay_day(it) for it in its(row)]
+        ds = [d for d in ds if d is not None]
+        return min(ds) if ds else 999
+
+    def amount(row):
+        return sum(it["amount"] for it in its(row))
+
+    def name(row):
+        return row["name"] if row["type"] == "group" else row["item"]["name"]
+
+    def maturity(row):
+        ms = sorted(date.fromisoformat(it["maturity"]) for it in its(row) if it.get("maturity"))
+        return ms[0] if ms else None
+
+    if mode == "amount":
+        filled.sort(key=lambda r: (-amount(r), name(r)))
+    elif mode == "name":
+        filled.sort(key=lambda r: name(r))
+    elif mode == "maturity":
+        filled.sort(key=lambda r: (0, maturity(r), -amount(r)) if maturity(r)
+                    else (1, date(9999, 1, 1), -amount(r)))
+    else:
+        filled.sort(key=lambda r: (day(r), -amount(r), name(r)))
+    return ["g:" + r["name"] if r["type"] == "group" else r["item"]["id"] for r in filled]
+
+
+def row_keys(items, labels, mode):
+    """DOM 순서 라벨을 (정렬 기준) 값으로 옮긴다"""
+    by_id = {it["id"]: it for it in items}
+    groups = {}
+    for it in items:
+        nm = group_name_of(it)
+        if nm:
+            groups.setdefault(nm, []).append(it)
+    out = []
+    for label in labels:
+        if label.startswith("g:"):
+            its = groups[label[2:]]
+        else:
+            its = [by_id[label]]
+        if mode == "amount":
+            out.append(-sum(it["amount"] for it in its))
+        elif mode == "maturity":
+            ms = sorted(date.fromisoformat(it["maturity"]) for it in its if it.get("maturity"))
+            out.append((0, ms[0]) if ms else (1, date(9999, 1, 1)))
+        else:
+            ds = [pay_day(it) for it in its]
+            ds = [d for d in ds if d is not None]
+            out.append((min(ds) if ds else 999, -sum(it["amount"] for it in its)))
+    return out
+
 
 # ── 일괄 담기(추가 코드) 시료 — 개인 정보 없는 테스트 값 ─────────
 BULK_ITEMS = [
@@ -272,6 +407,17 @@ async def order_of(page):
     return await page.eval_on_selector_all("#itemList .item", "els => els.map(e => e.dataset.id)")
 
 
+async def _rows(page):
+    """목록 카드 순서 — 개별은 id, 묶음은 'g:이름'"""
+    return await page.evaluate(
+        "() => Array.from(document.querySelectorAll('#itemList > li'))"
+        ".map(el => el.dataset.group ? 'g:' + el.dataset.group : el.dataset.id)")
+
+
+async def _items(page):
+    return await page.evaluate("() => JSON.parse(localStorage.getItem('fixedcost.v1')).items")
+
+
 async def to_top(page):
     await page.evaluate(
         "window.scrollTo(0, 0); const t = document.getElementById('partTabs'); if (t) t.scrollLeft = 0;")
@@ -285,7 +431,7 @@ async def overflow_report(page):
       const de = document.documentElement;
       if (de.scrollWidth > de.clientWidth + 1) bad.push('html ' + de.scrollWidth + '>' + de.clientWidth);
       if (document.body.scrollWidth > W + 1) bad.push('body ' + document.body.scrollWidth + '>' + W);
-      document.querySelectorAll('.app, .topbar, .summary, .tabs, .listbar, .item, .fab, .sheet, .sheet-body, .empty, .modal, .toast, .bulk-row, .bulk-sum, .modal-choices, .code-input, .sheet-actions').forEach((el) => {
+      document.querySelectorAll('.app, .topbar, .summary, .tabs, .listbar, .item, .item-group, .group-head, .group-sum, .group-body, .fab, .sheet, .sheet-body, .empty, .modal, .toast, .bulk-row, .bulk-sum, .modal-choices, .code-input, .sheet-actions').forEach((el) => {
         const r = el.getBoundingClientRect();
         if (!r.width) return;
         if (r.right > W + 1 || r.left < -1) bad.push((el.className || el.tagName) + ' ' + Math.round(r.left) + '..' + Math.round(r.right));
@@ -344,9 +490,9 @@ async def run():
         check("manifest 아이콘 3종", len(manifest.get("icons", [])) == 3)
         check("manifest 테마", manifest.get("theme_color") == "#F2F4F6")
         sw = await page0.evaluate("fetch('./sw.js').then(r => r.text())")
-        check("sw 캐시 fixed-cost-v2", "fixed-cost-v2" in sw)
+        check("sw 캐시 fixed-cost-v3", "fixed-cost-v3" in sw, sw[:80])
         html = await page0.evaluate("fetch('./index.html').then(r => r.text())")
-        check("index ?v=2", "styles.css?v=2" in html and "app.js?v=2" in html)
+        check("index ?v=3", "styles.css?v=3" in html and "app.js?v=3" in html)
         check("아이폰 viewport", 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover' in html)
         check("홈 화면 메타", "apple-mobile-web-app-capable" in html and "apple-mobile-web-app-title" in html)
         css = await page0.evaluate("fetch('./styles.css').then(r => r.text())")
@@ -1238,6 +1384,251 @@ async def run():
         check("깨진 해시엔 확인 창 없음", await pageI.is_hidden("#bulkWrap"))
         check("깨진 해시 안내 토스트", "읽지 못" in (await pageI.inner_text("#toast")), await pageI.inner_text("#toast"))
         await ctxI.close()
+
+        # ─────────────────────────────────────────────
+        print("\n[16] 묶음(그룹) 자동 인식 · 묶음 합계 · 기본 접힘 · 펼치기/접기")
+        ctxJ, pageJ = await new_page(browser, seed=GROUP_SEED)
+        await goto(pageJ, port)
+        await pageJ.wait_for_timeout(320)
+
+        check("자동 묶음 하나", await pageJ.locator("#itemList .item-group").count() == 1,
+              str(await pageJ.locator("#itemList .item-group .group-name").all_inner_texts()))
+        check("묶음 이름은 메모 앞부분", (await pageJ.inner_text(".item-group .group-name")).strip() == GROUP_NAME)
+        check("묶음 7건 배지", (await pageJ.inner_text(".item-group .group-count")).strip() == "7건",
+              await pageJ.inner_text(".item-group .group-count"))
+        check("묶음 합계 계산", (await pageJ.inner_text(".item-group .group-sum")) == won(GROUP_TOTAL),
+              f"{await pageJ.inner_text('.item-group .group-sum')} vs {won(GROUP_TOTAL)}")
+        gmeta = await pageJ.inner_text(".item-group .group-meta")
+        check("묶음 파트·대표 출금일", "렌탈·할부" in gmeta and "10일" in gmeta, gmeta)
+        check("기본은 접힘", await pageJ.is_hidden(".item-group .group-body"))
+        check("접힘 표시 펼치기 ▾", (await pageJ.inner_text(".item-group .group-toggle")).strip() == "펼치기 ▾",
+              await pageJ.inner_text(".item-group .group-toggle"))
+        check("접힘 aria-expanded=false",
+              (await pageJ.get_attribute(".item-group .group-head", "aria-expanded")) == "false")
+        check("접힌 동안 내부 항목 안 보임",
+              await pageJ.locator("#itemList .group-body .item").first.is_visible() is False)
+        check("목록은 개별 카드만(14장)", await pageJ.locator("#itemList > li.item").count() == GROUP_SINGLES,
+              str(await pageJ.locator("#itemList > li.item").count()))
+        check("저장 항목 수는 그대로", await pageJ.evaluate(
+            "() => JSON.parse(localStorage.getItem('fixedcost.v1')).items.length") == len(GROUP_SEED))
+        check("전체 합계 불변(묶어도 그대로)", (await pageJ.inner_text("#sumTotal")) == grouped(GROUP_SEED_TOTAL),
+              f"{await pageJ.inner_text('#sumTotal')} vs {grouped(GROUP_SEED_TOTAL)}")
+        check("1건짜리 메모는 묶지 않음", await pageJ.locator("#itemList > li.item", has_text="테스트 단독 항목").count() == 1)
+        check("카드 이름 메모는 묶지 않음", await pageJ.locator("#itemList .item-group", has_text="테스트카드").count() == 0)
+        check("같은 카드 메모 2건도 개별",
+              await pageJ.locator("#itemList > li.item", has_text="테스트 알뜰폰").count() == 1
+              and await pageJ.locator("#itemList > li.item", has_text="테스트 실비").count() == 1)
+        check("묶음 정렬 순서", await _rows(pageJ) == expected_rows(GROUP_SEED, "day"),
+              f"{await _rows(pageJ)} vs {expected_rows(GROUP_SEED, 'day')}")
+
+        await to_top(pageJ)
+        await pageJ.screenshot(path=os.path.join(SHOTS, "16_group_collapsed_390.png"))
+        check("16_group_collapsed_390.png",
+              os.path.getsize(os.path.join(SHOTS, "16_group_collapsed_390.png")) > 30000)
+
+        await pageJ.click(".item-group .group-head")
+        await pageJ.wait_for_timeout(320)
+        check("탭하면 펼짐", await pageJ.is_visible(".item-group .group-body"))
+        check("펼침 aria-expanded=true",
+              (await pageJ.get_attribute(".item-group .group-head", "aria-expanded")) == "true")
+        check("펼침 표시 접기 ▴", (await pageJ.inner_text(".item-group .group-toggle")).strip() == "접기 ▴",
+              await pageJ.inner_text(".item-group .group-toggle"))
+        inner_ids = await pageJ.eval_on_selector_all(
+            "#itemList .group-body .item", "els => els.map(e => e.dataset.id)")
+        check("펼치면 내부 7건", len(inner_ids) == 7, str(inner_ids))
+        check("내부는 금액 높은 순", inner_ids[:2] == ["grp-2", "grp-1"], str(inner_ids))
+        inner_text = await pageJ.inner_text("#itemList .group-body")
+        day_badges = await pageJ.eval_on_selector_all(
+            "#itemList .group-body .day-badge", "els => els.map(e => e.innerText.replace(/\\n/g, ''))")
+        check("내부에 이름·금액·출금일",
+              "테스트 구독 기기 B" in inner_text and won(23000) in inner_text
+              and day_badges and all(b == "10일" for b in day_badges),
+              f"{inner_text[:80]} / {day_badges}")
+        check("내부에 만기 D-day", "만기" in inner_text, inner_text[:160])
+        check("내부에 수정·삭제 버튼",
+              await pageJ.locator("#itemList .group-body .item-edit").count() == 7
+              and await pageJ.locator("#itemList .group-body .item-del").count() == 7)
+        check("펼침 상태 저장", await pageJ.evaluate(
+            "() => JSON.parse(localStorage.getItem('fixedcost.v1'))."
+            "ui.expandedGroups['" + GROUP_NAME + "'] === true"))
+        await to_top(pageJ)
+        await pageJ.screenshot(path=os.path.join(SHOTS, "17_group_expanded_390.png"))
+        check("17_group_expanded_390.png",
+              os.path.getsize(os.path.join(SHOTS, "17_group_expanded_390.png")) > 30000)
+
+        await pageJ.reload(wait_until="networkidle")
+        await pageJ.wait_for_function("document.documentElement.dataset.ready === '1'")
+        await pageJ.wait_for_timeout(280)
+        check("새로고침해도 펼침 유지", await pageJ.is_visible(".item-group .group-body"))
+        check("새로고침 뒤 내부 7건", await pageJ.locator("#itemList .group-body .item").count() == 7)
+
+        await pageJ.click(".item-group .group-head")
+        await pageJ.wait_for_timeout(280)
+        check("다시 탭하면 접힘", await pageJ.is_hidden(".item-group .group-body"))
+        check("접힘 상태 저장(키 지움)", await pageJ.evaluate(
+            "() => !JSON.parse(localStorage.getItem('fixedcost.v1'))."
+            "ui.expandedGroups['" + GROUP_NAME + "']"))
+
+        # ─────────────────────────────────────────────
+        print("\n[17] 펼친 묶음 안에서 수정·삭제 · 직접 묶음 지정 · 혼합 파트")
+        lg_group = pageJ.locator("#itemList .item-group", has_text=GROUP_NAME)
+        if await lg_group.locator(".group-body").is_hidden():
+            await lg_group.locator(".group-head").click()
+            await pageJ.wait_for_timeout(280)
+        await pageJ.click('[data-edit="grp-2"]')
+        await pageJ.wait_for_selector("#addWrap:not([hidden])")
+        await pageJ.wait_for_timeout(240)
+        check("묶음 안 항목 수정 열림", (await pageJ.input_value("#fName")) == "테스트 구독 기기 B")
+        check("수정 창에 묶음 칸", await pageJ.is_visible("#fGroup"))
+        check("직접 적은 묶음은 비어 있음", (await pageJ.input_value("#fGroup")) == "")
+        await pageJ.fill("#fAmount", "30000")
+        await pageJ.click("#addSave")
+        await pageJ.wait_for_timeout(340)
+        check("수정 뒤 묶음 합계", (await pageJ.inner_text(".item-group .group-sum")) == won(GROUP_TOTAL + 7000),
+              await pageJ.inner_text(".item-group .group-sum"))
+        check("수정 뒤에도 펼침 유지", await pageJ.is_visible(".item-group .group-body"))
+        check("수정 뒤 전체 합계", (await pageJ.inner_text("#sumTotal")) == grouped(GROUP_SEED_TOTAL + 7000),
+              await pageJ.inner_text("#sumTotal"))
+
+        await pageJ.click('[data-del="grp-5"]')
+        await pageJ.wait_for_timeout(240)
+        check("묶음 안 삭제 확인 창", await pageJ.is_visible("#confirmWrap"))
+        await pageJ.click("#confirmOk")
+        await pageJ.wait_for_timeout(340)
+        check("묶음 안에서 삭제", await pageJ.locator("#itemList .group-body .item").count() == 6,
+              str(await pageJ.locator("#itemList .group-body .item").count()))
+        check("삭제 뒤 건수 배지", (await pageJ.inner_text(".item-group .group-count")).strip() == "6건")
+        check("삭제 뒤 묶음 합계",
+              (await pageJ.inner_text(".item-group .group-sum")) == won(GROUP_TOTAL + 7000 - 15000))
+        check("삭제 뒤 전체 합계",
+              (await pageJ.inner_text("#sumTotal")) == grouped(GROUP_SEED_TOTAL + 7000 - 15000))
+
+        for name, amount in [("테스트 새 보험 A", "4000"), ("테스트 새 보험 B", "6000")]:
+            await pageJ.click("#addBtn")
+            await pageJ.wait_for_selector("#addWrap:not([hidden])")
+            await pageJ.wait_for_timeout(220)
+            await pageJ.fill("#fName", name)
+            await pageJ.fill("#fGroup", "테스트 보험")
+            await pageJ.fill("#fAmount", amount)
+            await pageJ.click("#addSave")
+            await pageJ.wait_for_timeout(320)
+
+        direct = pageJ.locator("#itemList .item-group", has_text="테스트 보험")
+        check("직접 지정한 묶음 생김", await direct.count() == 1, str(await direct.count()))
+        check("직접 묶음 2건", (await direct.first.locator(".group-count").inner_text()).strip() == "2건")
+        check("직접 묶음 합계", (await direct.first.locator(".group-sum").inner_text()) == won(10000))
+        check("새 묶음도 기본 접힘", await direct.first.locator(".group-body").is_hidden())
+        check("묶음 이름 저장", await pageJ.evaluate(
+            "() => JSON.parse(localStorage.getItem('fixedcost.v1')).items"
+            ".filter(i => i.group === '테스트 보험').length") == 2)
+
+        await pageJ.click('[data-edit="grp-free"]')
+        await pageJ.wait_for_selector("#addWrap:not([hidden])")
+        await pageJ.wait_for_timeout(220)
+        await pageJ.fill("#fGroup", "테스트 보험")
+        await pageJ.click("#addSave")
+        await pageJ.wait_for_timeout(340)
+        direct = pageJ.locator("#itemList .item-group", has_text="테스트 보험")
+        check("기존 항목에 묶음 지정", (await direct.first.locator(".group-count").inner_text()).strip() == "3건",
+              await direct.first.locator(".group-count").inner_text())
+        check("혼합 파트 표시", "여러 파트" in (await direct.first.locator(".group-meta").inner_text()),
+              await direct.first.locator(".group-meta").inner_text())
+        check("기존 항목 합류 뒤 합계",
+              (await pageJ.inner_text("#sumTotal")) == grouped(GROUP_SEED_TOTAL + 7000 - 15000 + 10000),
+              await pageJ.inner_text("#sumTotal"))
+
+        await direct.first.locator(".group-head").click()
+        await pageJ.wait_for_timeout(300)
+        await pageJ.click('[data-open="grp-free"]')
+        await pageJ.wait_for_selector("#detailWrap:not([hidden])")
+        await pageJ.wait_for_timeout(220)
+        detail_text = await pageJ.inner_text("#detailBody")
+        check("상세에 묶음 표시", "묶음" in detail_text and "테스트 보험" in detail_text, detail_text[:200])
+        check("상세에 직접 묶음 표시", "직접 묶음" in detail_text, detail_text[:200])
+        await pageJ.click("#detailClose")
+        await pageJ.wait_for_timeout(240)
+
+        if await lg_group.locator(".group-body").is_hidden():
+            await lg_group.locator(".group-head").click()
+            await pageJ.wait_for_timeout(280)
+        await pageJ.click('[data-open="grp-1"]')
+        await pageJ.wait_for_selector("#detailWrap:not([hidden])")
+        await pageJ.wait_for_timeout(200)
+        auto_text = await pageJ.inner_text("#detailBody")
+        check("상세에 자동 묶음 표시", "메모 앞부분으로 묶임" in auto_text, auto_text[:200])
+        await pageJ.click("#detailClose")
+        await pageJ.wait_for_timeout(220)
+
+        # ─────────────────────────────────────────────
+        print("\n[18] 묶음 정렬(결제일·금액·만기·이름) · 탭 필터 · 화면 넘침")
+        await pageJ.select_option("#sortSelect", "amount")
+        await pageJ.wait_for_timeout(280)
+        amount_labels = await _rows(pageJ)
+        current_items = await _items(pageJ)
+        check("금액 순에서 묶음은 합계로 정렬", amount_labels == expected_rows(current_items, "amount"),
+              f"{amount_labels} vs {expected_rows(current_items, 'amount')}")
+        amount_keys = row_keys(current_items, amount_labels, "amount")
+        check("금액 순서 단조 증가", amount_keys == sorted(amount_keys), str(amount_keys))
+
+        await pageJ.select_option("#sortSelect", "name")
+        await pageJ.wait_for_timeout(280)
+        name_sorted = await pageJ.evaluate("""() => {
+          const names = Array.from(document.querySelectorAll('#itemList > li')).map((el) =>
+            el.dataset.group || (el.querySelector('.item-name') || {}).textContent || '');
+          return names.every((n, i) => i === 0 || names[i - 1].localeCompare(n, 'ko') <= 0);
+        }""")
+        check("이름 순에서 묶음 이름으로 정렬", name_sorted)
+
+        await pageJ.select_option("#sortSelect", "maturity")
+        await pageJ.wait_for_timeout(280)
+        mat_labels = await _rows(pageJ)
+        mat_items = await _items(pageJ)
+        mat_keys = row_keys(mat_items, mat_labels, "maturity")
+        check("만기 순에서 묶음은 가장 이른 만기", mat_keys == sorted(mat_keys), str(mat_keys[:4]))
+        check("만기 순서 카드 수(묶음은 한 장)", len(mat_labels) == len(expected_rows(mat_items)),
+              f"{len(mat_labels)} vs {len(expected_rows(mat_items))}")
+
+        await pageJ.select_option("#sortSelect", "day")
+        await pageJ.wait_for_timeout(280)
+        await pageJ.click('#partTabs [data-part="rent"]')
+        await pageJ.wait_for_timeout(300)
+        check("렌탈 탭에서도 묶음 유지", await pageJ.locator("#itemList .item-group").count() == 1)
+        check("렌탈 탭 묶음 6건",
+              (await pageJ.inner_text("#itemList .item-group .group-count")).strip() == "6건",
+              await pageJ.inner_text("#itemList .item-group .group-count"))
+        await pageJ.click('#partTabs [data-part="comm"]')
+        await pageJ.wait_for_timeout(300)
+        check("다른 탭엔 묶음 없음", await pageJ.locator("#itemList .item-group").count() == 0)
+        await pageJ.click('#partTabs [data-part="all"]')
+        await pageJ.wait_for_timeout(300)
+
+        bad_group_390 = await overflow_report(pageJ)
+        check("390 묶음 화면 가로 넘침 0", not bad_group_390, str(bad_group_390))
+        bad_group_fonts = await tiny_font_inputs(pageJ)
+        check("390 묶음 화면 입력 16px 이상", not bad_group_fonts, str(bad_group_fonts))
+
+        await pageJ.click("#addBtn")
+        await pageJ.wait_for_selector("#addWrap:not([hidden])")
+        await pageJ.wait_for_timeout(260)
+        check("추가 창에 묶음 입력 16px", await pageJ.evaluate(
+            "() => parseFloat(getComputedStyle(document.getElementById('fGroup')).fontSize) >= 16"))
+        await pageJ.screenshot(path=os.path.join(SHOTS, "18_group_add_390.png"))
+        check("18_group_add_390.png",
+              os.path.getsize(os.path.join(SHOTS, "18_group_add_390.png")) > 20000)
+        await pageJ.click("#addClose")
+        await pageJ.wait_for_timeout(220)
+        await ctxJ.close()
+
+        ctxK, pageK = await new_page(browser, width=1280, height=900, seed=GROUP_SEED)
+        await goto(pageK, port)
+        await pageK.wait_for_timeout(320)
+        bad_group_1280 = await overflow_report(pageK)
+        check("1280 묶음 화면 가로 넘침 0", not bad_group_1280, str(bad_group_1280))
+        await pageK.click(".item-group .group-head")
+        await pageK.wait_for_timeout(300)
+        await pageK.screenshot(path=os.path.join(SHOTS, "19_group_1280.png"))
+        check("19_group_1280.png", os.path.getsize(os.path.join(SHOTS, "19_group_1280.png")) > 30000)
+        await ctxK.close()
 
         await browser.close()
 
