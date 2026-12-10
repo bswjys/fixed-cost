@@ -12,7 +12,7 @@
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="./icon-180.png">
-<link rel="stylesheet" href="./styles.css?v=1">
+<link rel="stylesheet" href="./styles.css?v=2">
 </head>
 <body>
 <div class="app" id="app">
@@ -226,9 +226,17 @@
       </button>
       <button type="button" class="more-btn" id="restoreBtn">
         <span class="more-icon" aria-hidden="true">⬆️</span>
-        <span class="more-copy"><strong>백업 파일로 복원하기</strong><small>지금 목록은 백업 내용으로 바뀌어요</small></span>
+        <span class="more-copy"><strong>백업 파일로 복원하기</strong><small>기존 내역에 합치거나 통째로 바꿔 넣어요</small></span>
       </button>
       <input type="file" id="restoreInput" accept=".json,application/json" hidden>
+
+      <div class="more-sep" aria-hidden="true"></div>
+      <section class="code-add">
+        <p class="code-add-title">추가 코드로 담기</p>
+        <p class="code-add-desc">받은 주소 전체나 <b>add=</b> 뒤 코드만 붙여넣으면, 확인한 뒤 기존 내역에 더해요.</p>
+        <textarea id="codeInput" class="input code-input" rows="2" placeholder="https://bswjys.github.io/fixed-cost/#add=…" autocomplete="off" spellcheck="false" aria-label="추가 코드 붙여넣기"></textarea>
+        <button type="button" class="btn ghost code-load" id="codeLoad">불러오기</button>
+      </section>
 
       <button type="button" class="more-btn" id="partManageBtn">
         <span class="more-icon" aria-hidden="true">🗂️</span>
@@ -266,6 +274,43 @@
   </div>
 </div>
 
+<!-- ── 한 번에 담기 시트 ───────────────────────────── -->
+<div class="overlay" id="bulkWrap" hidden>
+  <div class="sheet sheet-small" role="dialog" aria-modal="true" aria-labelledby="bulkTitle">
+    <div class="sheet-grab" aria-hidden="true"></div>
+    <div class="sheet-head">
+      <button type="button" class="sheet-text" id="bulkCancel">취소</button>
+      <h2 class="sheet-title" id="bulkTitle">한 번에 담을까요?</h2>
+      <span class="sheet-text ghosted" aria-hidden="true">&nbsp;</span>
+    </div>
+    <div class="sheet-body">
+      <div class="bulk-head">
+        <p class="bulk-sum" id="bulkSummary">0건 · 월 0원</p>
+        <p class="bulk-note" id="bulkNote"></p>
+      </div>
+      <ul class="bulk-list" id="bulkList" aria-label="담을 항목 미리보기"></ul>
+      <p class="bulk-more" id="bulkMore" hidden></p>
+      <p class="sheet-foot-note">기존에 같은 항목이 있으면 건너뛰고, 나머지만 더해요.</p>
+    </div>
+    <div class="sheet-actions">
+      <button type="button" class="btn primary" id="bulkAdd">추가하기</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── 백업 복원 방식 선택 ───────────────────────────── -->
+<div class="overlay" id="restoreWrap" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="restoreTitle">
+    <h3 id="restoreTitle">백업을 어떻게 넣을까요?</h3>
+    <p id="restoreDesc"></p>
+    <div class="modal-choices">
+      <button type="button" class="btn primary" id="restoreMerge">기존 내역에 합치기</button>
+      <button type="button" class="btn ghost" id="restoreOverwrite">백업으로 덮어쓰기</button>
+      <button type="button" class="btn plain" id="restoreCancel">취소</button>
+    </div>
+  </div>
+</div>
+
 <!-- ── 확인 창 ───────────────────────────── -->
 <div class="overlay" id="confirmWrap" hidden>
   <div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle">
@@ -280,6 +325,6 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
-<script src="./app.js?v=1"></script>
+<script src="./app.js?v=2"></script>
 </body>
 </html>

@@ -14,13 +14,15 @@
   · 만기 D-day · 남은 개월 수 배지 · 지난 만기
   · 항목 추가(빠른 선택·콤마·말일/날짜 모름/1~31 검증) · 카드에서 수정·삭제
   · 커스텀 파트 추가(폼 안)·이름 변경·삭제(항목 있으면 막힘)
-  · JSON 백업 내려받기 / 복원 / 잘못된 파일 거절 / 전체 비우기
+  · JSON 백업 내려받기 / 복원(합치기·덮어쓰기) / 잘못된 파일 거절 / 전체 비우기
+  · 추가 코드(#add=) 일괄 담기 · 확인 창 · 중복 건너뛰기 · 코드 붙여넣기 · 깨진 코드 방어
   · 시트 열림 동안 배경 스크롤 잠금·닫으면 위치 복원·바깥/Esc 닫기
   · 390/1280 가로 넘침 0 · 모든 input/textarea/select 16px 이상
   · 외부 전송 0 · 콘솔 오류 0 · 오프라인 실행
   · 스크린샷 downloads/fixed_cost/01~06
 """
 import asyncio
+import base64
 import calendar
 import json
 import os
@@ -160,6 +162,39 @@ def build_seed():
 SEED = build_seed()
 
 
+# ── 일괄 담기(추가 코드) 시료 — 개인 정보 없는 테스트 값 ─────────
+BULK_ITEMS = [
+    {"name": "테스트 렌탈 A", "amount": 12000, "day": 10, "partId": "rent",
+     "maturity": "2031-10-16", "memo": "일괄 담기 확인"},
+    {"name": "테스트 구독 B", "amount": 9900, "day": 10, "part": "통신·구독",
+     "memo": "일괄 담기 확인"},
+    {"name": "테스트 관리 C", "amount": 8000, "partId": "living"},
+]
+BULK_TOTAL = sum(it["amount"] for it in BULK_ITEMS)
+
+
+def add_code(items):
+    payload = json.dumps({"items": items}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
+
+
+BULK_CODE = add_code(BULK_ITEMS)
+
+PASTE_ITEMS = [
+    {"name": "테스트 붙여넣기 E", "amount": 3000, "day": 15, "partId": "etc"},
+    {"name": "테스트 붙여넣기 F", "amount": 2000, "day": 20, "partId": "living"},
+]
+PASTE_TOTAL = sum(it["amount"] for it in PASTE_ITEMS)
+PASTE_CODE = add_code(PASTE_ITEMS)
+
+STATUS_TEXT = {
+    "past": "이번 달은 이미 나갔어요",
+    "today": "오늘이 결제일이에요",
+    "left": "이번 달에 아직 나가지 않았어요",
+}
+
+
+
 def totals(items):
     total = paid = left = 0
     for it in items:
@@ -250,7 +285,7 @@ async def overflow_report(page):
       const de = document.documentElement;
       if (de.scrollWidth > de.clientWidth + 1) bad.push('html ' + de.scrollWidth + '>' + de.clientWidth);
       if (document.body.scrollWidth > W + 1) bad.push('body ' + document.body.scrollWidth + '>' + W);
-      document.querySelectorAll('.app, .topbar, .summary, .tabs, .listbar, .item, .fab, .sheet, .sheet-body, .empty, .modal, .toast').forEach((el) => {
+      document.querySelectorAll('.app, .topbar, .summary, .tabs, .listbar, .item, .fab, .sheet, .sheet-body, .empty, .modal, .toast, .bulk-row, .bulk-sum, .modal-choices, .code-input, .sheet-actions').forEach((el) => {
         const r = el.getBoundingClientRect();
         if (!r.width) return;
         if (r.right > W + 1 || r.left < -1) bad.push((el.className || el.tagName) + ' ' + Math.round(r.left) + '..' + Math.round(r.right));
@@ -309,9 +344,9 @@ async def run():
         check("manifest 아이콘 3종", len(manifest.get("icons", [])) == 3)
         check("manifest 테마", manifest.get("theme_color") == "#F2F4F6")
         sw = await page0.evaluate("fetch('./sw.js').then(r => r.text())")
-        check("sw 캐시 fixed-cost-v1", "fixed-cost-v1" in sw)
+        check("sw 캐시 fixed-cost-v2", "fixed-cost-v2" in sw)
         html = await page0.evaluate("fetch('./index.html').then(r => r.text())")
-        check("index ?v=1", "styles.css?v=1" in html and "app.js?v=1" in html)
+        check("index ?v=2", "styles.css?v=2" in html and "app.js?v=2" in html)
         check("아이폰 viewport", 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover' in html)
         check("홈 화면 메타", "apple-mobile-web-app-capable" in html and "apple-mobile-web-app-title" in html)
         css = await page0.evaluate("fetch('./styles.css').then(r => r.text())")
@@ -492,7 +527,8 @@ async def run():
                                                     f'[data-id="{seed_id}"] .badge.status-today, '
                                                     f'[data-id="{seed_id}"] .badge.status-left, '
                                                     f'[data-id="{seed_id}"] .badge.status-none')
-        check("25일은 지나감", status["seed-col"] == "지나감", status["seed-col"])
+        check("지난 결제일은 지나감", all(status[it["id"]] == "지나감" for it in SEED
+                                      if pay_status(it) == "past"), str(status))
         check("오늘(28일)은 오늘", status["seed-netflix"] == "오늘", status["seed-netflix"])
         check("30일은 남음", status["seed-gas"] == "남음", status["seed-gas"])
         check("말일은 남음", status["seed-water"] == "남음", status["seed-water"])
@@ -551,7 +587,8 @@ async def run():
         check("상세 파트", "렌탈·할부" in (await pageA.inner_text(".detail-part")))
         detail_text = await pageA.inner_text("#detailBody")
         check("상세 자동이체일", "매월 25일 결제" in detail_text, detail_text)
-        check("상세 나간 상태", "이번 달은 이미 나갔어요" in detail_text)
+        check("상세 나간 상태", STATUS_TEXT[pay_status([it for it in SEED if it["id"] == "seed-col"][0])]
+              in detail_text, detail_text)
         check("상세 결제수단", "국민카드" in detail_text)
         check("상세 만기일", add_months(TODAY, 19).isoformat()[:4] in detail_text and "만기" in detail_text)
         check("상세 메모", "48개월 중 29회차" in detail_text)
@@ -832,14 +869,55 @@ async def run():
         await pageC.wait_for_selector("#moreWrap:not([hidden])")
         await pageC.set_input_files("#restoreInput", backup_path)
         await pageC.wait_for_timeout(400)
-        check("복원 확인 창", await pageC.is_visible("#confirmWrap"))
-        check("복원 안내 문구", "8건" in (await pageC.inner_text("#confirmDesc"))
-              and "9건" in (await pageC.inner_text("#confirmDesc")), await pageC.inner_text("#confirmDesc"))
-        await pageC.click("#confirmOk")
+        check("복원 방식 선택 창", await pageC.is_visible("#restoreWrap"))
+        restore_desc = await pageC.inner_text("#restoreDesc")
+        check("복원 선택 안내 문구", "8건" in restore_desc and "9건" in restore_desc, restore_desc)
+        check("복원 선택 버튼 3개", await pageC.locator("#restoreWrap .btn").count() == 3)
+        bad_restore = await overflow_report(pageC)
+        check("복원 선택 창 가로 넘침 0", not bad_restore, str(bad_restore))
+        await pageC.click("#restoreCancel")
+        await pageC.wait_for_timeout(250)
+        check("복원 취소하면 그대로 8건", await pageC.locator(".item").count() == 8)
+        check("복원 취소하면 창 닫힘", await pageC.is_hidden("#restoreWrap"))
+        check("복원 취소 후 저장 그대로", await pageC.evaluate(
+            "() => JSON.parse(localStorage.getItem('fixedcost.v1')).items.length") == 8)
+
+        # 합치기 — 기존에 새로 적은 항목은 그대로 두고 백업 항목만 더 해야 한다
+        await pageC.click("#addBtn")
+        await pageC.wait_for_selector("#addWrap:not([hidden])")
+        await pageC.wait_for_timeout(200)
+        await pageC.fill("#fName", "합치기 확인 항목")
+        await pageC.fill("#fAmount", "5000")
+        await pageC.click("#addSave")
+        await pageC.wait_for_timeout(350)
+        check("합치기 전 9건", await pageC.locator(".item").count() == 9,
+              str(await pageC.locator(".item").count()))
+
+        await pageC.click("#moreBtn")
+        await pageC.wait_for_selector("#moreWrap:not([hidden])")
+        await pageC.set_input_files("#restoreInput", backup_path)
         await pageC.wait_for_timeout(400)
-        check("복원 후 9건", await pageC.locator(".item").count() == 9)
-        check("복원 토스트", "복원" in (await pageC.inner_text("#toast")), await pageC.inner_text("#toast"))
-        check("복원 후 KT 보임", await pageC.locator(".item", has_text="KT 인터넷").count() == 1)
+        await pageC.click("#restoreMerge")
+        await pageC.wait_for_timeout(450)
+        check("합치면 10건", await pageC.locator(".item").count() == 10,
+              str(await pageC.locator(".item").count()))
+        check("합치기 토스트", "합쳤" in (await pageC.inner_text("#toast")), await pageC.inner_text("#toast"))
+        check("합치면 KT 돌아옴", await pageC.locator(".item", has_text="KT 인터넷").count() == 1)
+        check("합치면 새 항목 유지", await pageC.locator(".item", has_text="합치기 확인 항목").count() == 1)
+        check("합치면 총합", (await pageC.inner_text("#sumTotal")) == grouped(ALL_TOTAL + 5000),
+              await pageC.inner_text("#sumTotal"))
+
+        # 덮어쓰기 — 백업 내용 그대로
+        await pageC.click("#moreBtn")
+        await pageC.wait_for_selector("#moreWrap:not([hidden])")
+        await pageC.set_input_files("#restoreInput", backup_path)
+        await pageC.wait_for_timeout(400)
+        await pageC.click("#restoreOverwrite")
+        await pageC.wait_for_timeout(450)
+        check("덮어쓰면 9건", await pageC.locator(".item").count() == 9,
+              str(await pageC.locator(".item").count()))
+        check("덮어쓰기 토스트", "덮어썼" in (await pageC.inner_text("#toast")), await pageC.inner_text("#toast"))
+        check("덮어쓰면 새 항목 사라짐", await pageC.locator(".item", has_text="합치기 확인 항목").count() == 0)
         check("복원 후 총합", (await pageC.inner_text("#sumTotal")) == grouped(ALL_TOTAL))
 
         bad_path = os.path.join(FIX, "not_backup.json")
@@ -849,7 +927,7 @@ async def run():
         await pageC.wait_for_selector("#moreWrap:not([hidden])")
         await pageC.set_input_files("#restoreInput", bad_path)
         await pageC.wait_for_timeout(400)
-        check("잘못된 파일 거절", await pageC.is_hidden("#confirmWrap"))
+        check("잘못된 파일 거절", await pageC.is_hidden("#restoreWrap"))
         check("잘못된 파일 토스트", "읽지 못했" in (await pageC.inner_text("#toast")), await pageC.inner_text("#toast"))
         check("잘못된 파일 후 그대로", await pageC.evaluate(
             "() => JSON.parse(localStorage.getItem('fixedcost.v1')).items.length") == 9)
@@ -992,6 +1070,174 @@ async def run():
             except Exception:
                 pass
             await ctxF.close()
+
+        # ─────────────────────────────────────────────
+        print("\n[15] 추가 코드(#add=) 일괄 담기 · 중복 건너뛰기 · 코드 붙여넣기 · 방어")
+        base_url = f"http://127.0.0.1:{port}/index.html"
+
+        async def open_code_link(page, code):
+            await page.goto(f"{base_url}#add={code}", wait_until="networkidle")
+            await page.wait_for_function("document.documentElement.dataset.ready === '1'")
+            await page.wait_for_timeout(320)
+
+        ctxG, pageG = await new_page(browser)
+        await open_code_link(pageG, BULK_CODE)
+        check("코드 링크로 확인 창", await pageG.is_visible("#bulkWrap"))
+        check("확인 창 요약", (await pageG.inner_text("#bulkSummary")) == f"3건 · 월 {won(BULK_TOTAL)}",
+              await pageG.inner_text("#bulkSummary"))
+        check("미리보기 3줄", await pageG.locator("#bulkList .bulk-row").count() == 3,
+              str(await pageG.locator("#bulkList .bulk-row").count()))
+        bulk_rows = await pageG.eval_on_selector_all(
+            "#bulkList .bulk-row", "els => els.map(e => e.innerText.replace(/\\n/g, ' '))")
+        check("미리보기 첫 항목", "테스트 렌탈 A" in bulk_rows[0] and "렌탈·할부" in bulk_rows[0]
+              and "매월 10일" in bulk_rows[0], str(bulk_rows))
+        check("미리보기 금액", won(12000) in bulk_rows[0] and won(9900) in bulk_rows[1], str(bulk_rows))
+        check("출금일 없으면 미정", "출금일 미정" in bulk_rows[2], str(bulk_rows))
+        check("확인 창 배경 잠금", await pageG.evaluate(
+            "() => document.body.classList.contains('modal-open')"))
+        check("확인 창 안내", "지금 적어 둔 0건" in (await pageG.inner_text("#bulkNote")),
+              await pageG.inner_text("#bulkNote"))
+        check("확인 전에는 아직 0건", await pageG.evaluate(
+            "() => JSON.parse(localStorage.getItem('fixedcost.v1') || '{\"items\":[]}').items.length") == 0)
+        check("해시는 읽고 바로 지움", (await pageG.evaluate("() => location.hash")) == "",
+              await pageG.evaluate("() => location.hash"))
+        await pageG.screenshot(path=os.path.join(SHOTS, "08_bulk_390.png"))
+        check("08_bulk_390.png", os.path.getsize(os.path.join(SHOTS, "08_bulk_390.png")) > 20000)
+        bad_bulk = await overflow_report(pageG)
+        check("확인 창 가로 넘침 0", not bad_bulk, str(bad_bulk))
+        bad_bulk_fonts = await tiny_font_inputs(pageG)
+        check("확인 창 입력 글자 16px 이상", not bad_bulk_fonts, str(bad_bulk_fonts))
+
+        await pageG.click("#bulkCancel")
+        await pageG.wait_for_timeout(300)
+        check("취소하면 창 닫힘", await pageG.is_hidden("#bulkWrap"))
+        check("취소하면 저장 안 함", await pageG.evaluate("() => localStorage.getItem('fixedcost.v1')") is None)
+        check("취소해도 빈 상태", await pageG.is_visible("#emptyState"))
+
+        await open_code_link(pageG, BULK_CODE)
+        check("다시 연 링크도 확인 창", await pageG.is_visible("#bulkWrap"))
+        await pageG.click("#bulkAdd")
+        await pageG.wait_for_timeout(400)
+        check("추가 후 창 닫힘", await pageG.is_hidden("#bulkWrap"))
+        check("추가 후 3건", await pageG.locator(".item").count() == 3,
+              str(await pageG.locator(".item").count()))
+        check("추가 후 총합", (await pageG.inner_text("#sumTotal")) == grouped(BULK_TOTAL),
+              await pageG.inner_text("#sumTotal"))
+        check("추가 토스트", "3건" in (await pageG.inner_text("#toast")), await pageG.inner_text("#toast"))
+        check("추가 후 해시 없음", (await pageG.evaluate("() => location.hash")) == "")
+        saved = await pageG.evaluate("() => JSON.parse(localStorage.getItem('fixedcost.v1')).items")
+        check("추가 3건 저장", len(saved) == 3, str(len(saved)))
+        check("파트 id로 담김", [it["partId"] for it in saved] == ["rent", "comm", "living"],
+              str([it["partId"] for it in saved]))
+        check("파트 이름으로도 풀림", [it["name"] for it in saved][1] == "테스트 구독 B")
+        check("출금일 미정 보존", [it for it in saved if it["name"] == "테스트 관리 C"][0]["day"] is None)
+        check("만기 보존", [it for it in saved if it["name"] == "테스트 렌탈 A"][0]["maturity"] == "2031-10-16")
+        check("추가 후 저장 키", await pageG.evaluate(
+            "() => JSON.parse(localStorage.getItem('fixedcost.v1')).version") == 1)
+        await pageG.screenshot(path=os.path.join(SHOTS, "09_bulk_added_390.png"))
+        check("09_bulk_added_390.png", os.path.getsize(os.path.join(SHOTS, "09_bulk_added_390.png")) > 20000)
+
+        # 같은 코드를 다시 열면 중복으로 건너뛴다
+        await open_code_link(pageG, BULK_CODE)
+        await pageG.click("#bulkAdd")
+        await pageG.wait_for_timeout(400)
+        check("중복만 있으면 3건 그대로", await pageG.locator(".item").count() == 3,
+              str(await pageG.locator(".item").count()))
+        check("중복 안내 토스트", "이미" in (await pageG.inner_text("#toast")), await pageG.inner_text("#toast"))
+        check("중복이면 총합 그대로", (await pageG.inner_text("#sumTotal")) == grouped(BULK_TOTAL))
+        check("중복이면 저장 3건", await pageG.evaluate(
+            "() => JSON.parse(localStorage.getItem('fixedcost.v1')).items.length") == 3)
+
+        # 일부만 중복
+        PART_CODE = add_code(BULK_ITEMS[:1] + [{"name": "테스트 신규 D", "amount": 5000, "day": 5, "partId": "etc"}])
+        await open_code_link(pageG, PART_CODE)
+        check("부분 중복 확인 창 2건", (await pageG.inner_text("#bulkSummary")) == f"2건 · 월 {won(17000)}",
+              await pageG.inner_text("#bulkSummary"))
+        await pageG.click("#bulkAdd")
+        await pageG.wait_for_timeout(400)
+        check("새 항목만 담겨 4건", await pageG.locator(".item").count() == 4,
+              str(await pageG.locator(".item").count()))
+        part_toast = await pageG.inner_text("#toast")
+        check("추가·건너뜀 함께 안내", "1건" in part_toast and "건너뛰" in part_toast, part_toast)
+        check("부분 중복 후 총합", (await pageG.inner_text("#sumTotal")) == grouped(BULK_TOTAL + 5000))
+
+        # 더보기 안에서 코드 붙여넣기
+        await pageG.click("#moreBtn")
+        await pageG.wait_for_selector("#moreWrap:not([hidden])")
+        await pageG.wait_for_timeout(200)
+        check("더보기에 코드 칸", await pageG.is_visible("#codeInput"))
+        await pageG.fill("#codeInput", f"{base_url}#add={PASTE_CODE}")
+        await pageG.click("#codeLoad")
+        await pageG.wait_for_timeout(400)
+        check("붙여넣기로 확인 창", await pageG.is_visible("#bulkWrap"))
+        check("붙여넣기 요약 2건", (await pageG.inner_text("#bulkSummary")) == f"2건 · 월 {won(PASTE_TOTAL)}",
+              await pageG.inner_text("#bulkSummary"))
+        check("붙여넣기 후 코드 칸 비움", (await pageG.input_value("#codeInput")) == "",
+              await pageG.input_value("#codeInput"))
+        await pageG.click("#bulkAdd")
+        await pageG.wait_for_timeout(400)
+        check("붙여넣기로 담아 6건", await pageG.locator(".item").count() == 6,
+              str(await pageG.locator(".item").count()))
+        paste_toast = await pageG.inner_text("#toast")
+        check("붙여넣기 토스트", "2건" in paste_toast, paste_toast)
+        check("붙여넣기 후 총합", (await pageG.inner_text("#sumTotal")) == grouped(BULK_TOTAL + 5000 + PASTE_TOTAL),
+              await pageG.inner_text("#sumTotal"))
+
+        # 깨진 코드 · 백업 파일을 코드로 붙이는 실수
+        await pageG.click("#moreBtn")
+        await pageG.wait_for_selector("#moreWrap:not([hidden])")
+        await pageG.fill("#codeInput", "이상한 코드 #add=not-a-real-code")
+        await pageG.click("#codeLoad")
+        await pageG.wait_for_timeout(350)
+        check("깨진 코드는 창 안 뜸", await pageG.is_hidden("#bulkWrap"))
+        check("깨진 코드 토스트", "읽지 못" in (await pageG.inner_text("#toast")), await pageG.inner_text("#toast"))
+        check("깨진 코드 후 6건", await pageG.evaluate(
+            "() => JSON.parse(localStorage.getItem('fixedcost.v1')).items.length") == 6)
+
+        await pageG.fill("#codeInput", "add=" + base64.urlsafe_b64encode("백업 아님".encode("utf-8")).decode("ascii").rstrip("="))
+        await pageG.click("#codeLoad")
+        await pageG.wait_for_timeout(350)
+        check("JSON 아닌 코드 거절", await pageG.is_hidden("#bulkWrap"))
+        await pageG.fill("#codeInput", "add=" + add_code([]))
+        await pageG.click("#codeLoad")
+        await pageG.wait_for_timeout(350)
+        check("빈 목록 코드 거절", await pageG.is_hidden("#bulkWrap"))
+        await pageG.fill("#codeInput", "")
+        await pageG.click("#codeLoad")
+        await pageG.wait_for_timeout(300)
+        check("빈 칸 안내", "붙여넣" in (await pageG.inner_text("#toast")), await pageG.inner_text("#toast"))
+        await pageG.wait_for_timeout(2300)
+        await pageG.eval_on_selector("#codeInput", "el => el.scrollIntoView({ block: 'center' })")
+        await pageG.wait_for_timeout(350)
+        await pageG.screenshot(path=os.path.join(SHOTS, "10_more_390.png"))
+        check("10_more_390.png", os.path.getsize(os.path.join(SHOTS, "10_more_390.png")) > 15000)
+        await pageG.click("#moreClose")
+        await pageG.wait_for_timeout(250)
+        await ctxG.close()
+
+        # 기존 내역이 있는 사람이 링크를 여는 경우
+        ctxH, pageH = await new_page(browser, seed=SEED)
+        await open_code_link(pageH, BULK_CODE)
+        check("기존 내역 확인 창", await pageH.is_visible("#bulkWrap"))
+        check("기존 내역 안내", "지금 적어 둔 9건" in (await pageH.inner_text("#bulkNote")),
+              await pageH.inner_text("#bulkNote"))
+        await pageH.click("#bulkAdd")
+        await pageH.wait_for_timeout(450)
+        check("기존 9건 + 3건 = 12건", await pageH.locator(".item").count() == 12,
+              str(await pageH.locator(".item").count()))
+        check("기존 내역 합계", (await pageH.inner_text("#sumTotal")) == grouped(ALL_TOTAL + BULK_TOTAL),
+              await pageH.inner_text("#sumTotal"))
+        await ctxH.close()
+
+        # 깨진 해시로 앱을 열어도 그대로 뜬다
+        ctxI, pageI = await new_page(browser)
+        await pageI.goto(f"{base_url}#add=not-a-real-code", wait_until="networkidle")
+        await pageI.wait_for_function("document.documentElement.dataset.ready === '1'")
+        await pageI.wait_for_timeout(300)
+        check("깨진 해시에도 앱 열림", await pageI.is_visible("#emptyAdd"))
+        check("깨진 해시엔 확인 창 없음", await pageI.is_hidden("#bulkWrap"))
+        check("깨진 해시 안내 토스트", "읽지 못" in (await pageI.inner_text("#toast")), await pageI.inner_text("#toast"))
+        await ctxI.close()
 
         await browser.close()
 

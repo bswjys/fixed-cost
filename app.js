@@ -185,6 +185,157 @@ function partOf(item) {
   return partById(item.partId) || state.parts[state.parts.length - 1] || DEFAULT_PARTS[DEFAULT_PARTS.length - 1];
 }
 
+/* ── 추가 코드(#add=) · 한 번에 담기 ─────────────────────────
+ *  링크 하나로 여러 항목을 담을 때 쓴다. 코드에는 항목명·금액·메모만 있고
+ *  카드번호·계약번호 같은 식별번호는 넣지 않는다.
+ */
+const ADD_LIMIT = 60;
+let pendingBulk = [];
+let pendingRestore = null;
+
+function decodeB64Url(code) {
+  let s = String(code || '').trim().replace(/-/g, '+').replace(/_/g, '/');
+  while (s.length % 4) s += '=';
+  const bin = atob(s);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder('utf-8').decode(bytes);
+}
+
+/* 전체 주소 · ‘add=…’ · 코드만 — 어느 쪽으로 붙여넣어도 읽는다 */
+function readAddCode(text) {
+  const raw = String(text || '').trim();
+  if (!raw || raw.length > 6000) return null;
+  let code = '';
+  const hit = /(?:^|[#?&])add=([A-Za-z0-9\-_+/=]+)/.exec(raw);
+  if (hit) code = hit[1];
+  else if (/^[A-Za-z0-9\-_+/=]+$/.test(raw)) code = raw;
+  if (!code || code.length < 8) return null;
+  let data;
+  try {
+    data = JSON.parse(decodeB64Url(code));
+  } catch (err) {
+    return null;
+  }
+  const rawItems = Array.isArray(data) ? data : (data && Array.isArray(data.items) ? data.items : null);
+  if (!rawItems || !rawItems.length) return null;
+  const items = incomingItems(rawItems);
+  if (!items.length) return null;
+  return { items, rawCount: rawItems.length };
+}
+
+function resolvePartId(raw) {
+  const id = String((raw && raw.partId) || '').trim();
+  if (id && partById(id)) return id;
+  const name = String((raw && (raw.part || raw.partName)) || '').trim();
+  if (name) {
+    const byName = state.parts.find((p) => p.name === name);
+    if (byName) return byName.id;
+    const preset = DEFAULT_PARTS.find((p) => p.name === name);
+    if (preset) return preset.id;
+  }
+  const etc = state.parts.find((p) => p.id === 'etc');
+  return etc ? etc.id : (state.parts[0] ? state.parts[0].id : 'etc');
+}
+
+function incomingItems(rawItems, opts) {
+  const list = Array.isArray(rawItems) ? rawItems.slice(0, ADD_LIMIT) : [];
+  const out = [];
+  list.forEach((raw) => {
+    const it = normalizeItem(raw);
+    if (!it || !it.name) return;
+    if (!(opts && opts.allowZero) && !(it.amount > 0)) return;
+    it.partId = resolvePartId(raw);
+    out.push(it);
+  });
+  return out;
+}
+
+/* 같은 이름·금액·출금일이면 같은 항목으로 본다 */
+function itemKey(it) {
+  return String(it.name) + '\u0000' + Math.round(Number(it.amount) || 0) + '\u0000'
+    + (it.day === null || it.day === undefined ? 'x' : String(it.day));
+}
+
+function addItems(items, opts) {
+  const now = Date.now();
+  let added = 0;
+  let skipped = 0;
+  items.forEach((raw, i) => {
+    const it = normalizeItem(raw);
+    if (!it || !it.name || (!(opts && opts.allowZero) && !(it.amount > 0))) { skipped += 1; return; }
+    it.partId = resolvePartId(raw);
+    if (state.items.some((e) => itemKey(e) === itemKey(it))) { skipped += 1; return; }
+    it.id = 'it' + (now + i).toString(36) + Math.random().toString(36).slice(2, 6);
+    it.createdAt = now;
+    it.updatedAt = now;
+    state.items.push(it);
+    added += 1;
+  });
+  return { added, skipped };
+}
+
+function bulkRowsHtml(items) {
+  return items.map((it) => {
+    const part = partOf(it);
+    const day = it.day === null || it.day === undefined
+      ? '출금일 미정'
+      : (it.day === DAY_LAST ? '매월 말일' : '매월 ' + it.day + '일');
+    return '<li class="bulk-row">'
+      + '<span class="bulk-main"><b>' + esc(it.name) + '</b><small>' + esc(part.name) + ' · ' + esc(day) + '</small></span>'
+      + '<span class="bulk-amt">' + won(it.amount) + '</span>'
+      + '</li>';
+  }).join('');
+}
+
+function openBulk(items, rawCount) {
+  pendingBulk = items.slice();
+  const total = items.reduce((s, it) => s + it.amount, 0);
+  els.bulkSummary.textContent = items.length + '건 · 월 ' + won(total);
+  els.bulkList.innerHTML = bulkRowsHtml(items.slice(0, 30));
+  const rest = items.length - 30;
+  els.bulkMore.textContent = rest > 0 ? '외 ' + rest + '건 더 있어요' : '';
+  els.bulkMore.hidden = !(rest > 0);
+  const lines = ['지금 적어 둔 ' + state.items.length + '건은 그대로 두고 새 항목만 더해요.'];
+  if (rawCount && rawCount > items.length) lines.push('읽지 못한 ' + (rawCount - items.length) + '건은 빼고 담아요.');
+  els.bulkNote.textContent = lines.join(' ');
+  closeOverlay(els.moreWrap);
+  openOverlay(els.bulkWrap);
+}
+
+function applyBulk() {
+  const items = pendingBulk.slice();
+  pendingBulk = [];
+  if (!items.length) { closeOverlay(els.bulkWrap); toast('담을 항목이 없어요'); return; }
+  const res = addItems(items);
+  if (res.added) save();
+  closeOverlay(els.bulkWrap);
+  renderAll();
+  clearAddHash();
+  if (res.added && res.skipped) toast(res.added + '건을 더했어요 · ' + res.skipped + '건은 이미 있어서 건너뛰었어요');
+  else if (res.added) toast(res.added + '건을 더했어요');
+  else toast('이미 있는 항목이라 새로 더하지 않았어요');
+  return res;
+}
+
+function clearAddHash() {
+  if (!/^#add=/.test(String(location.hash || ''))) return;
+  try {
+    history.replaceState(null, '', location.pathname + location.search);
+  } catch (err) {
+    location.hash = '';
+  }
+}
+
+function consumeAddHash() {
+  const hash = String(location.hash || '');
+  if (hash.indexOf('#add=') !== 0) return;
+  const parsed = readAddCode(hash.slice(1));
+  clearAddHash();
+  if (!parsed) { toast('추가 코드를 읽지 못했어요'); return; }
+  openBulk(parsed.items, parsed.rawCount);
+}
+
 function load() {
   state = {
     parts: DEFAULT_PARTS.map((p) => ({ ...p })),
@@ -751,33 +902,62 @@ function applyRestore(text) {
     toast('고정비 가계부 백업 파일이 아니에요');
     return;
   }
-  const items = rawItems.map(normalizeItem).filter(Boolean);
   const rawParts = data && Array.isArray(data.parts) ? data.parts.map(normalizePart).filter(Boolean) : [];
+  const items = incomingItems(rawItems, { allowZero: true });
   if (!items.length && !rawParts.length) {
     toast('복원할 내용이 없어요');
     return;
   }
-  showConfirm(
-    '백업으로 복원할까요?',
-    '지금 적어 둔 ' + state.items.length + '건이 백업 내용 ' + items.length + '건으로 바뀌어요.',
-    '복원',
-    () => {
-      if (rawParts.length) {
-        const seen = new Set();
-        state.parts = rawParts.filter((p) => (seen.has(p.id) ? false : (seen.add(p.id), true)));
-      }
-      const fallback = (state.parts.find((p) => p.id === 'etc') || state.parts[0]);
-      state.items = items.map((it) => {
-        if (!partById(it.partId)) it.partId = fallback.id;
-        return it;
-      });
-      if (state.ui.tab !== 'all' && !partById(state.ui.tab)) state.ui.tab = 'all';
-      save();
-      renderAll();
-      closeOverlay(els.moreWrap);
-      toast(items.length + '건을 복원했어요');
-    }
-  );
+  pendingRestore = { items, parts: rawParts, rawCount: rawItems.length };
+  const head = '지금 적어 둔 ' + state.items.length + '건 · 백업에 ' + items.length + '건';
+  els.restoreDesc.textContent = head + '. 합치면 기존 내역은 그대로 두고 새 항목만 더해요.';
+  els.restoreMerge.disabled = !items.length;
+  openOverlay(els.restoreWrap);
+}
+
+function mergeRestore() {
+  const data = pendingRestore || { items: [], parts: [] };
+  pendingRestore = null;
+  mergeParts(data.parts);
+  const res = addItems(data.items, { allowZero: true });
+  if (res.added || data.parts.length) save();
+  if (state.ui.tab !== 'all' && !partById(state.ui.tab)) state.ui.tab = 'all';
+  renderAll();
+  closeOverlay(els.restoreWrap);
+  renderParts();
+  if (res.added && res.skipped) toast(res.added + '건을 합쳤어요 · ' + res.skipped + '건은 이미 있어요');
+  else if (res.added) toast(res.added + '건을 합쳤어요');
+  else toast('이미 있는 항목이라 새로 합칠 게 없어요');
+}
+
+function overwriteRestore() {
+  const data = pendingRestore || { items: [], parts: [] };
+  pendingRestore = null;
+  if (data.parts.length) {
+    const seen = new Set();
+    state.parts = data.parts.filter((p) => (seen.has(p.id) ? false : (seen.add(p.id), true)));
+  }
+  state.items = data.items.map((it) => {
+    it.partId = resolvePartId(it);
+    return it;
+  });
+  if (state.ui.tab !== 'all' && !partById(state.ui.tab)) state.ui.tab = 'all';
+  save();
+  renderAll();
+  closeOverlay(els.restoreWrap);
+  renderParts();
+  toast(state.items.length + '건으로 덮어썼어요');
+}
+
+function mergeParts(parts) {
+  if (!Array.isArray(parts)) return;
+  parts.forEach((p) => {
+    if (!p || !p.id || !p.name) return;
+    if (state.parts.some((x) => x.id === p.id)) return;
+    if (state.parts.some((x) => x.name === p.name)) return;
+    if (state.parts.length >= MAX_PARTS) return;
+    state.parts.push({ id: p.id, name: p.name, color: p.color });
+  });
 }
 
 /* ── 파트 관리 ───────────────────────── */
@@ -955,6 +1135,32 @@ function bind() {
     els.restoreInput.value = '';
   });
 
+  // 추가 코드 붙여넣기 (iOS 홈 화면 앱도 링크 대신 코드로 담을 수 있게)
+  const loadCode = () => {
+    const text = els.codeInput.value;
+    if (!String(text || '').trim()) { toast('추가 코드를 붙여넣어 주세요'); els.codeInput.focus(); return; }
+    const parsed = readAddCode(text);
+    if (!parsed) { toast('추가 코드를 읽지 못했어요'); return; }
+    els.codeInput.value = '';
+    openBulk(parsed.items, parsed.rawCount);
+  };
+  els.codeLoad.addEventListener('click', loadCode);
+  els.codeInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); loadCode(); }
+  });
+
+  els.bulkAdd.addEventListener('click', applyBulk);
+  els.bulkCancel.addEventListener('click', () => {
+    pendingBulk = [];
+    closeOverlay(els.bulkWrap);
+  });
+  els.restoreCancel.addEventListener('click', () => {
+    pendingRestore = null;
+    closeOverlay(els.restoreWrap);
+  });
+  els.restoreMerge.addEventListener('click', mergeRestore);
+  els.restoreOverwrite.addEventListener('click', overwriteRestore);
+
   els.partManageBtn.addEventListener('click', () => {
     renderParts();
     openOverlay(els.partWrap);
@@ -1129,6 +1335,20 @@ function init() {
   els.backupBtn = $('#backupBtn');
   els.restoreBtn = $('#restoreBtn');
   els.restoreInput = $('#restoreInput');
+  els.codeInput = $('#codeInput');
+  els.codeLoad = $('#codeLoad');
+  els.restoreWrap = $('#restoreWrap');
+  els.restoreDesc = $('#restoreDesc');
+  els.restoreCancel = $('#restoreCancel');
+  els.restoreMerge = $('#restoreMerge');
+  els.restoreOverwrite = $('#restoreOverwrite');
+  els.bulkWrap = $('#bulkWrap');
+  els.bulkSummary = $('#bulkSummary');
+  els.bulkNote = $('#bulkNote');
+  els.bulkList = $('#bulkList');
+  els.bulkMore = $('#bulkMore');
+  els.bulkAdd = $('#bulkAdd');
+  els.bulkCancel = $('#bulkCancel');
   els.partManageBtn = $('#partManageBtn');
   els.clearAllBtn = $('#clearAllBtn');
 
@@ -1148,6 +1368,12 @@ function init() {
   bind();
   renderAll();
   renderParts();
+
+  // 링크(#add=)로 열었으면 확인 창부터 띄운다
+  consumeAddHash();
+  window.addEventListener('hashchange', () => {
+    if (/^#add=/.test(String(location.hash || ''))) consumeAddHash();
+  });
 
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
